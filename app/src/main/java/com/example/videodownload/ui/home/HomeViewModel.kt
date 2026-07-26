@@ -38,6 +38,7 @@ import com.example.videodownload.parser.YtDlpParser
 import com.example.videodownload.util.NetworkMonitor
 import com.example.videodownload.util.StorageSpace
 import com.example.videodownload.util.UrlNormalizer
+import com.example.videodownload.util.VideoMetadata
 import com.example.videodownload.util.VideoPlatform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -219,7 +220,40 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             fileSizeBytes = task.totalBytes.takeIf { it > 0 } ?: task.downloadedBytes,
         )
         _history.update { current -> listOf(newItem) + current }
-        viewModelScope.launch { saveHistory() }
+        viewModelScope.launch {
+            saveHistory()
+            backfillHistoryMetadata(newItem)
+        }
+    }
+
+    /**
+     * 补齐历史记录中缺失的时长与大小。
+     * m3u8 走 yt-dlp 引擎下载，解析结果可能没有时长，进度也不回报字节数，
+     * 直接读已落盘的文件即可，无需等用户重新扫描目录。
+     */
+    private suspend fun backfillHistoryMetadata(item: DownloadHistoryItem) {
+        if (item.fileUri.isEmpty()) return
+        if (item.durationMillis != null && item.fileSizeBytes > 0) return
+
+        val uri = item.fileUri.toUri()
+        val duration = item.durationMillis ?: withContext(Dispatchers.IO) {
+            VideoMetadata.durationMillis(getApplication(), uri)
+        }
+        val size = item.fileSizeBytes.takeIf { it > 0 } ?: withContext(Dispatchers.IO) {
+            VideoMetadata.sizeBytes(getApplication(), uri)
+        }
+        if (duration == item.durationMillis && size == item.fileSizeBytes) return
+
+        _history.update { current ->
+            current.map {
+                if (it.id == item.id) {
+                    it.copy(durationMillis = duration, fileSizeBytes = size)
+                } else {
+                    it
+                }
+            }
+        }
+        saveHistory()
     }
 
     fun removeHistoryItem(itemId: String, deleteFile: Boolean = false) {

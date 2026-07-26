@@ -1,7 +1,6 @@
 package com.example.videodownload.ui.settings
 
 import android.app.Application
-import android.media.MediaMetadataRetriever
 import android.util.Log
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
@@ -12,6 +11,7 @@ import com.example.videodownload.R
 import com.example.videodownload.data.SettingsDataStore
 import com.example.videodownload.data.model.DownloadHistoryItem
 import com.example.videodownload.parser.YtDlpEngine
+import com.example.videodownload.util.VideoMetadata
 import com.example.videodownload.util.detailedMessage
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.Dispatchers
@@ -179,7 +179,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         val uriString = uri.toString()
         if (!knownUris.add(uriString)) return null
         val name = name?.takeIf(String::isNotBlank) ?: return null
-        val durationMillis = readVideoDurationMillis(uri)
+        val durationMillis = VideoMetadata.durationMillis(getApplication(), uri)
         return DownloadHistoryItem(
             id = UUID.randomUUID().toString(),
             title = name.substringBeforeLast('.').ifBlank { name },
@@ -194,19 +194,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             fileSizeBytes = length(),
         )
     }
-
-    /**
-     * 使用 MediaMetadataRetriever 读取本地视频时长（毫秒）。
-     * 在 [Dispatchers.IO] 协程内调用；读取失败或容器不支持时返回 null。
-     */
-    private fun readVideoDurationMillis(uri: android.net.Uri): Long? = runCatching {
-        MediaMetadataRetriever().use { retriever ->
-            retriever.setDataSource(getApplication(), uri)
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull()
-                ?.takeIf { it > 0 }
-        }
-    }.getOrNull()
 
     private fun DocumentFile.isVideoFile(): Boolean {
         return isRecoverableVideoFile(name, type)
