@@ -60,8 +60,9 @@ import coil.compose.AsyncImage
 import com.example.videodownload.data.model.DownloadState
 import com.example.videodownload.R
 import com.example.videodownload.data.model.DownloadTask
+import com.example.videodownload.util.ByteFormatter
+import com.example.videodownload.util.DurationFormatter
 import kotlinx.coroutines.delay
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,10 +79,12 @@ fun DownloadTasksScreen(
     val hasResumableTasks = tasks.any {
         it.state is DownloadState.Interrupted || it.state is DownloadState.Error
     }
-    val now by produceState(initialValue = System.currentTimeMillis(), tasks) {
-        while (true) {
-            delay(1_000)
+    // 仅当存在计时中的任务时才驱动秒级刷新，全部暂停/完成后列表完全静止
+    val hasTickingTasks = tasks.any { it.finishedAtMillis <= 0 }
+    val now by produceState(initialValue = System.currentTimeMillis(), hasTickingTasks) {
+        while (hasTickingTasks) {
             value = System.currentTimeMillis()
+            delay(1_000)
         }
     }
     BackHandler(enabled = selectionMode) { selectedIds = emptySet() }
@@ -311,8 +314,26 @@ private fun DownloadDetailsCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(modifier = Modifier.height(5.dp))
+                    val statusText = downloadStatusText(state, percent)
+                    val speedText = if (state is DownloadState.Progress && task.speedBytesPerSecond > 0) {
+                        buildString {
+                            append(stringResource(R.string.tasks_speed, ByteFormatter.format(task.speedBytesPerSecond)))
+                            val remainingBytes = totalBytes - downloadedBytes
+                            if (remainingBytes > 0) {
+                                append(" · ")
+                                append(
+                                    stringResource(
+                                        R.string.tasks_eta,
+                                        DurationFormatter.formatClock(remainingBytes * 1000 / task.speedBytesPerSecond),
+                                    )
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    }
                     Text(
-                        downloadStatusText(state, percent),
+                        if (speedText != null) "$statusText · $speedText" else statusText,
                         style = MaterialTheme.typography.labelMedium,
                         color = if (state is DownloadState.Error) {
                             MaterialTheme.colorScheme.error
@@ -363,8 +384,8 @@ private fun DownloadDetailsCard(
                 Text(
                     stringResource(
                         R.string.tasks_size,
-                        formatBytes(downloadedBytes),
-                        formatBytes(totalBytes),
+                        ByteFormatter.format(downloadedBytes),
+                        ByteFormatter.format(totalBytes),
                     ),
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodySmall,
@@ -408,36 +429,12 @@ private fun downloadStatusText(state: DownloadState, percent: Int): String = whe
     DownloadState.Interrupted -> stringResource(R.string.tasks_paused)
 }
 
-private fun formatBytes(bytes: Long): String {
-    if (bytes <= 0) return "--"
-    val units = arrayOf("B", "KB", "MB", "GB")
-    var value = bytes.toDouble()
-    var unit = 0
-    while (value >= 1024 && unit < units.lastIndex) {
-        value /= 1024
-        unit++
-    }
-    return if (unit == 0) {
-        "${value.toLong()} ${units[unit]}"
-    } else {
-        String.format(Locale.getDefault(), "%.1f %s", value, units[unit])
-    }
-}
-
 private fun formatElapsed(startedAtMillis: Long, finishedAtMillis: Long, now: Long): String {
     if (startedAtMillis <= 0) return "--"
     val endTime = finishedAtMillis.takeIf { it > 0 } ?: now
-    val totalSeconds = ((endTime - startedAtMillis).coerceAtLeast(0) / 1_000)
-    val hours = totalSeconds / 3_600
-    val minutes = (totalSeconds % 3_600) / 60
-    val seconds = totalSeconds % 60
-    return if (hours > 0) {
-        String.format(Locale.getDefault(), "%d:%02d:%02d", hours, minutes, seconds)
-    } else {
-        String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
-    }
+    return DurationFormatter.formatClock(endTime - startedAtMillis)
 }
 
 /** 视频时长格式化，统一委托给 [DurationFormatter]；无法识别时返回 "--"。 */
 private fun formatVideoDuration(millis: Long?): String =
-    com.example.videodownload.util.DurationFormatter.format(millis) ?: "--"
+    DurationFormatter.format(millis) ?: "--"

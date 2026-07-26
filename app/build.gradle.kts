@@ -49,6 +49,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            // x86_64 模拟器需要原生 ABI 才能运行 yt-dlp/FFmpeg 子进程；
+            // 仅 arm64 时模拟器走 ARM 转译，启动 Python 会报 CANNOT LINK EXECUTABLE。
+            // 此处与 defaultConfig 的 arm64-v8a 取并集，真机调试不受影响。
+            ndk {
+                abiFilters.add("x86_64")
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

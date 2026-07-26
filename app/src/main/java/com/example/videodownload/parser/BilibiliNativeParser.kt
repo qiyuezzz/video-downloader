@@ -66,24 +66,24 @@ class BilibiliNativeParser(
             if (playJson.getInt("code") != 0) return@withContext null
             
             val playData = playJson.getJSONObject("data")
-            val qn = playData.optInt("quality") // 获取实际下发的质量等级
-            val qualityLabel = when(qn) {
-                112 -> "1080P+"
-                80 -> "1080P"
-                64 -> "720P"
-                32 -> "480P"
-                16 -> "360P"
-                else -> "Auto"
+            // 实际下发的质量等级 → 展示标签与高度
+            val (qualityLabel, height) = when (playData.optInt("quality")) {
+                112 -> "1080P+" to 1080
+                80 -> "1080P" to 1080
+                64 -> "720P" to 720
+                32 -> "480P" to 480
+                16 -> "360P" to 0
+                else -> "Auto" to 0
             }
-            
+
             val durl = playData.getJSONArray("durl")
             val formats = mutableListOf<VideoFormat>()
-            
+
             for (i in 0 until durl.length()) {
                 val item = durl.getJSONObject(i)
                 val videoUrl = item.getString("url")
                 val size = item.getLong("size")
-                
+
                 formats.add(
                     VideoFormat(
                         formatId = "bili_native_$i",
@@ -91,12 +91,7 @@ class BilibiliNativeParser(
                         ext = "mp4",
                         filesize = if (size > 0) size else null,
                         url = videoUrl,
-                        height = when(qn) {
-                            112, 80 -> 1080
-                            64 -> 720
-                            32 -> 480
-                            else -> 0
-                        },
+                        height = height,
                         thumbnailUrl = pic
                     )
                 )

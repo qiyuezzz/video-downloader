@@ -38,11 +38,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.example.videodownload.data.SettingsDataStore
 import com.example.videodownload.data.model.DownloadState
 import com.example.videodownload.R
 import com.example.videodownload.data.model.VideoFormat
 import com.example.videodownload.data.model.VideoInfo
 import com.example.videodownload.ui.theme.*
+import com.example.videodownload.util.ByteFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,12 +54,14 @@ fun HomeScreen(
 ) {
     val parseState by viewModel.parseState.collectAsStateWithLifecycle()
     val downloadTasks by viewModel.downloadTasks.collectAsStateWithLifecycle()
+    val preferredQuality by viewModel.preferredQuality.collectAsStateWithLifecycle()
     val activeTasks = downloadTasks.filter { it.state !is DownloadState.Success }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var showBottomSheet by remember { mutableStateOf(false) }
     var duplicateConfirmEvent by remember { mutableStateOf<HomeEvent.ShowDuplicateConfirm?>(null) }
     var wifiConfirmEvent by remember { mutableStateOf<HomeEvent.ShowWifiConfirm?>(null) }
+    var storageConfirmEvent by remember { mutableStateOf<HomeEvent.ShowStorageConfirm?>(null) }
 
     // Lifecycle listener for clipboard
     DisposableEffect(lifecycleOwner) {
@@ -83,6 +87,9 @@ fun HomeScreen(
                 }
                 is HomeEvent.ShowWifiConfirm -> {
                     wifiConfirmEvent = event
+                }
+                is HomeEvent.ShowStorageConfirm -> {
+                    storageConfirmEvent = event
                 }
                 // 续传相关的 WiFi 确认由 DownloadTasksScreen 处理
                 is HomeEvent.ShowWifiResumeConfirm, HomeEvent.ShowWifiResumeAllConfirm -> Unit
@@ -120,10 +127,28 @@ fun HomeScreen(
         )
     }
 
+    storageConfirmEvent?.let { event ->
+        NovaDeleteDialog(
+            title = stringResource(R.string.storage_confirm_title),
+            content = stringResource(
+                R.string.storage_confirm_message,
+                ByteFormatter.format(event.requiredBytes),
+                ByteFormatter.format(event.availableBytes),
+            ),
+            onDismiss = { storageConfirmEvent = null },
+            onConfirm = {
+                viewModel.confirmDownloadOnStorage(event.videoInfo, event.formats)
+                storageConfirmEvent = null
+                showBottomSheet = false
+            }
+        )
+    }
+
     if (showBottomSheet && parseState is ParseState.Success) {
         val successState = parseState as ParseState.Success
         DownloadBottomSheet(
             videoInfo = successState.videoInfo,
+            preferredQuality = preferredQuality,
             onDismiss = { showBottomSheet = false },
             onDownload = { formats ->
                 viewModel.downloadVideos(successState.videoInfo, formats)
@@ -504,10 +529,13 @@ private fun NovaErrorCard(message: String, onRetry: () -> Unit) {
 fun DownloadBottomSheet(
     videoInfo: VideoInfo,
     onDismiss: () -> Unit,
-    onDownload: (List<VideoFormat>) -> Unit
+    onDownload: (List<VideoFormat>) -> Unit,
+    preferredQuality: String = SettingsDataStore.QUALITY_BEST,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedFormats by remember { mutableStateOf(setOfNotNull(videoInfo.formats.firstOrNull())) }
+    var selectedFormats by remember {
+        mutableStateOf(setOfNotNull(selectPreferredFormat(videoInfo.formats, preferredQuality)))
+    }
     var previewUrl by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
@@ -627,7 +655,7 @@ fun DownloadBottomSheet(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = format.ext.uppercase() + (format.filesize?.let { " • ${formatSize(it)}" } ?: ""),
+                                    text = format.ext.uppercase() + (format.filesize?.let { " • ${ByteFormatter.format(it)}" } ?: ""),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -670,14 +698,19 @@ fun DownloadBottomSheet(
     }
 }
 
-private fun formatSize(bytes: Long): String {
-    val KB = 1024L
-    val MB = KB * 1024
-    val GB = MB * 1024
-    return when {
-        bytes < KB -> "$bytes B"
-        bytes < MB -> "${bytes / KB} KB"
-        bytes < GB -> "${"%.1f".format(bytes.toDouble() / MB)} MB"
-        else -> "${"%.2f".format(bytes.toDouble() / GB)} GB"
+/**
+ * 按用户首选画质挑选默认勾选的格式：
+ * 最高画质取高度最大者；720p/480p 优先取不超过偏好高度的最高档，
+ * 其次取更高档中的最低档；高度全部未知时回退第一个格式。
+ */
+internal fun selectPreferredFormat(formats: List<VideoFormat>, preferredQuality: String): VideoFormat? {
+    if (formats.isEmpty()) return null
+    val cap = when (preferredQuality) {
+        SettingsDataStore.QUALITY_720P -> 720
+        SettingsDataStore.QUALITY_480P -> 480
+        else -> return formats.maxByOrNull(VideoFormat::height)
     }
+    return formats.filter { it.height in 1..cap }.maxByOrNull(VideoFormat::height)
+        ?: formats.filter { it.height > cap }.minByOrNull(VideoFormat::height)
+        ?: formats.first()
 }

@@ -19,6 +19,7 @@ object DownloadRecordCodec {
                 put("webpageUrl", task.webpageUrl)
                 put("fileName", task.fileName)
                 put("ext", task.ext)
+                put("formatId", task.formatId)
                 put("directoryUri", task.directoryUri)
                 put("fileUri", task.fileUri)
                 put("downloadedBytes", task.downloadedBytes)
@@ -42,6 +43,7 @@ object DownloadRecordCodec {
             webpageUrl = obj.optString("webpageUrl", ""),
             fileName = obj.optString("fileName", ""),
             ext = obj.optString("ext", "mp4"),
+            formatId = obj.optString("formatId", ""),
             directoryUri = obj.optString("directoryUri", ""),
             fileUri = obj.optString("fileUri", ""),
             downloadedBytes = obj.optLong("downloadedBytes", 0),

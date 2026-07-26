@@ -12,6 +12,7 @@ import com.example.videodownload.R
 import com.example.videodownload.data.SettingsDataStore
 import com.example.videodownload.data.model.DownloadHistoryItem
 import com.example.videodownload.parser.YtDlpEngine
+import com.example.videodownload.util.detailedMessage
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -236,17 +237,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 throw e
             } catch (e: Exception) {
                 Log.e("SettingsViewModel", "yt-dlp update failed", e)
-                _updateState.value = UpdateState.Error(detailedMessage(e))
+                _updateState.value = UpdateState.Error(e.detailedMessage())
             }
         }
-    }
-
-    private fun detailedMessage(error: Throwable): String {
-        val messages = generateSequence(error) { it.cause }
-            .mapNotNull { it.message?.takeIf(String::isNotBlank) }
-            .distinct()
-            .toList()
-        return messages.joinToString("：").ifBlank { error.javaClass.simpleName }
     }
 
     fun setThemeMode(mode: String) {

@@ -15,7 +15,12 @@ object DurationFormatter {
      */
     fun format(millis: Long?): String? {
         if (millis == null || millis <= 0) return null
-        val totalSeconds = millis / 1000
+        return formatClock(millis)
+    }
+
+    /** 时钟样式格式化（`MM:SS` 或 `H:MM:SS`），负数按 0 处理，不返回 null。 */
+    fun formatClock(millis: Long): String {
+        val totalSeconds = millis.coerceAtLeast(0) / 1000
         val hours = totalSeconds / 3_600
         val minutes = (totalSeconds % 3_600) / 60
         val seconds = totalSeconds % 60

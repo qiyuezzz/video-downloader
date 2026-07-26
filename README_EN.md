@@ -7,9 +7,11 @@ An Android application for parsing, downloading, and managing videos, built with
 ## Features
 
 - Parse public links from Bilibili, X / Twitter, Instagram, YouTube, and other supported sites.
-- View the thumbnail, title, format, quality, and estimated file size before downloading.
-- Select a save folder through Android's Storage Access Framework (SAF), without legacy storage permissions.
-- Run downloads in the background with progress tracking, individual pause/resume, and pause/resume all controls.
+- Share links from other apps directly to this app to start parsing automatically.
+- View the thumbnail, title, format, quality, and estimated file size before downloading, with the default quality from Settings preselected.
+- Select a save folder through Android's Storage Access Framework (SAF), without legacy storage permissions; free space is checked before each download.
+- Run downloads in the background with progress and live speed tracking, individual pause/resume, and pause/resume all controls.
+- Download HLS (m3u8) streams, with segment fetching and merging handled by the yt-dlp engine.
 - Resume partial downloads, restore tasks after restarting the app, and long-press to select and remove tasks.
 - Create platform-specific folders automatically and scan existing videos in the selected folder.
 - Browse local videos in list, two-column, or three-column layouts and play them inside the app.

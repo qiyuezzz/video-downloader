@@ -43,6 +43,8 @@
     <string name="tasks_pause">暂停</string>
     <string name="tasks_resume">继续下载</string>
     <string name="tasks_size">大小  %1$s / %2$s</string>
+    <string name="tasks_speed">%1$s/s</string>
+    <string name="tasks_eta">剩余 %1$s</string>
     <string name="tasks_duration">耗时  %1$s</string>
     <string name="tasks_video_duration">时长  %1$s</string>
     <string name="tasks_waiting">等待下载</string>
@@ -131,6 +133,8 @@
     <string name="error_invalid_url">未能从输入中识别到有效的链接</string>
     <string name="wifi_confirm_title">非 WiFi 环境下载</string>
     <string name="wifi_confirm_message">当前正在使用移动数据，是否继续下载？</string>
+    <string name="storage_confirm_title">存储空间不足</string>
+    <string name="storage_confirm_message">预计需要 %1$s，保存位置所在存储仅剩约 %2$s。仍要下载吗？</string>
     <string name="wifi_confirm_resume_message">当前正在使用移动数据，是否继续下载该任务？</string>
     <string name="wifi_confirm_resume_all_message">当前正在使用移动数据，是否继续下载全部任务？</string>
     <string name="error_no_formats">解析失败，未找到可用的视频格式</string>
@@ -168,6 +172,8 @@
     <string name="error_zero_written">下载失败：写入数据为 0</string>
     <string name="error_not_video_content">服务器返回的不是视频内容：%1$s</string>
     <string name="error_ytdlp_init">yt-dlp 引擎初始化失败：%1$s</string>
+    <string name="error_ytdlp_no_output">yt-dlp 未生成输出文件</string>
+    <string name="error_ytdlp_download">yt-dlp 下载失败：%1$s</string>
     <string name="instagram_video_title">Instagram 视频</string>
     <string name="public_video_quality">公开视频</string>
 </resources>

@@ -25,4 +25,11 @@ sealed class HomeEvent {
     data class ShowWifiResumeConfirm(val taskId: String) : HomeEvent()
     /** 非 WiFi 环境下恢复全部下载任务时的确认。 */
     data object ShowWifiResumeAllConfirm : HomeEvent()
+    /** 保存目录所在存储空间不足时的确认。 */
+    data class ShowStorageConfirm(
+        val videoInfo: VideoInfo,
+        val formats: List<VideoFormat>,
+        val requiredBytes: Long,
+        val availableBytes: Long,
+    ) : HomeEvent()
 }

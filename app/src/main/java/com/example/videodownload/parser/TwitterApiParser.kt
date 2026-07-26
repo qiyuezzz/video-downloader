@@ -7,6 +7,9 @@ import com.example.videodownload.util.NetworkClients
 import com.example.videodownload.util.NetworkConstants
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -39,7 +42,7 @@ class TwitterApiParser(
                     ApiKind.FX -> parseFxResponse(json, url)
                     ApiKind.VX -> parseVxResponse(json, url)
                 }
-                if (result != null) return@withContext result
+                if (result != null) return@withContext withRemoteFileSizes(result)
             }
             null
         } catch (e: CancellationException) {
@@ -116,7 +119,7 @@ class TwitterApiParser(
                 formatId = "fx_${ownerIndex}_$index",
                 quality = if (height > 0) "${height}p" else "Video ${output.size + 1}",
                 ext = extensionFromUrl(videoUrl),
-                filesize = getRemoteFileSize(videoUrl),
+                filesize = null,
                 url = videoUrl,
                 height = height,
                 thumbnailUrl = thumbnail,
@@ -138,7 +141,7 @@ class TwitterApiParser(
                     formatId = "vx_$index",
                     quality = if (height > 0) "${height}p" else "Video ${index + 1}",
                     ext = extensionFromUrl(videoUrl),
-                    filesize = getRemoteFileSize(videoUrl),
+                    filesize = null,
                     url = videoUrl,
                     height = height,
                     thumbnailUrl = item.optString("thumbnail_url").takeIf { it.isNotBlank() },
@@ -156,7 +159,7 @@ class TwitterApiParser(
                         formatId = "vx_url_$index",
                         quality = "Video ${formats.size + 1}",
                         ext = extensionFromUrl(videoUrl),
-                        filesize = getRemoteFileSize(videoUrl),
+                        filesize = null,
                         url = videoUrl,
                     )
                 }
@@ -169,6 +172,15 @@ class TwitterApiParser(
             thumbnailUrl = formats.firstNotNullOfOrNull(VideoFormat::thumbnailUrl),
             formats = formats.distinctBy(VideoFormat::url),
             webpageUrl = webpageUrl,
+        )
+    }
+
+    /** 并行 HEAD 请求补齐各格式的远端文件大小，避免多视频推文串行等待。 */
+    private suspend fun withRemoteFileSizes(info: VideoInfo): VideoInfo = coroutineScope {
+        info.copy(
+            formats = info.formats
+                .map { format -> async { format.copy(filesize = getRemoteFileSize(format.url)) } }
+                .awaitAll(),
         )
     }
 

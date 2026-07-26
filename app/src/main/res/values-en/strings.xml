@@ -44,6 +44,8 @@
     <string name="tasks_pause">Pause</string>
     <string name="tasks_resume">Resume</string>
     <string name="tasks_size">Size  %1$s / %2$s</string>
+    <string name="tasks_speed">%1$s/s</string>
+    <string name="tasks_eta">%1$s left</string>
     <string name="tasks_duration">Elapsed  %1$s</string>
     <string name="tasks_video_duration">Duration  %1$s</string>
     <string name="tasks_waiting">Waiting</string>
@@ -132,6 +134,8 @@
     <string name="error_invalid_url">No valid link was found in the input</string>
     <string name="wifi_confirm_title">Non Wi-Fi download</string>
     <string name="wifi_confirm_message">You are on mobile data. Continue downloading?</string>
+    <string name="storage_confirm_title">Insufficient storage</string>
+    <string name="storage_confirm_message">About %1$s is needed, but only about %2$s is free at the save location. Download anyway?</string>
     <string name="wifi_confirm_resume_message">You are on mobile data. Continue this download?</string>
     <string name="wifi_confirm_resume_all_message">You are on mobile data. Continue all downloads?</string>
     <string name="error_no_formats">Parsing failed. No downloadable video formats were found</string>
@@ -169,6 +173,8 @@
     <string name="error_zero_written">Download failed: no data was written</string>
     <string name="error_not_video_content">The server did not return video content: %1$s</string>
     <string name="error_ytdlp_init">Unable to initialize yt-dlp: %1$s</string>
+    <string name="error_ytdlp_no_output">yt-dlp produced no output file</string>
+    <string name="error_ytdlp_download">yt-dlp download failed: %1$s</string>
     <string name="instagram_video_title">Instagram video</string>
     <string name="public_video_quality">Public video</string>
 </resources>

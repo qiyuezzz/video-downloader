@@ -31,17 +31,31 @@ class VideoDownloadWorker(
         setForeground(createForegroundInfo(input.fileName, -1))
         var terminalResult: Result? = null
 
-        VideoDownloader(applicationContext).downloadFlow(
-            videoUrl = input.videoUrl,
-            fileName = input.fileName,
-            ext = input.ext,
-            directoryUri = input.directoryUri.toUri(),
-            platformFolder = input.platformFolder,
-            referer = input.referer,
-            existingFileUri = input.existingFileUri?.toUri(),
-            alreadyDownloadedBytes = input.downloadedBytes,
-            expectedTotalBytes = input.totalBytes,
-        ).collect { state ->
+        // m3u8/HLS 流媒体走 yt-dlp 引擎，直链文件走 OkHttp 下载器
+        val downloadFlow = if (input.ext.equals("m3u8", ignoreCase = true)) {
+            YtDlpDownloader(applicationContext).downloadFlow(
+                webpageUrl = input.referer?.takeIf(String::isNotBlank) ?: input.videoUrl,
+                formatId = input.formatId,
+                fileName = input.fileName,
+                directoryUri = input.directoryUri.toUri(),
+                platformFolder = input.platformFolder,
+                taskId = input.taskId.ifEmpty { id.toString() },
+            )
+        } else {
+            VideoDownloader(applicationContext).downloadFlow(
+                videoUrl = input.videoUrl,
+                fileName = input.fileName,
+                ext = input.ext,
+                directoryUri = input.directoryUri.toUri(),
+                platformFolder = input.platformFolder,
+                referer = input.referer,
+                existingFileUri = input.existingFileUri?.toUri(),
+                alreadyDownloadedBytes = input.downloadedBytes,
+                expectedTotalBytes = input.totalBytes,
+            )
+        }
+
+        downloadFlow.collect { state ->
             when (state) {
                 is DownloadState.Progress -> {
                     val progress = workDataOf(
@@ -126,6 +140,10 @@ class VideoDownloadWorker(
         val existingFileUri: String?,
         val downloadedBytes: Long,
         val totalBytes: Long,
+        /** 应用内任务 id，yt-dlp 引擎用它隔离临时目录与进程；旧数据缺省为空。 */
+        val taskId: String = "",
+        /** 解析得到的格式 id，yt-dlp 引擎按它选择下载格式。 */
+        val formatId: String = "",
     ) {
         fun toData(): Data = workDataOf(
             KEY_VIDEO_URL to videoUrl,
@@ -137,6 +155,8 @@ class VideoDownloadWorker(
             KEY_EXISTING_FILE_URI to existingFileUri,
             KEY_DOWNLOADED_BYTES to downloadedBytes,
             KEY_TOTAL_BYTES to totalBytes,
+            KEY_TASK_ID to taskId,
+            KEY_FORMAT_ID to formatId,
         )
 
         companion object {
@@ -154,6 +174,8 @@ class VideoDownloadWorker(
                     existingFileUri = data.getString(KEY_EXISTING_FILE_URI),
                     downloadedBytes = data.getLong(KEY_DOWNLOADED_BYTES, 0),
                     totalBytes = data.getLong(KEY_TOTAL_BYTES, 0),
+                    taskId = data.getString(KEY_TASK_ID).orEmpty(),
+                    formatId = data.getString(KEY_FORMAT_ID).orEmpty(),
                 )
             }
         }
@@ -167,6 +189,8 @@ class VideoDownloadWorker(
         const val KEY_PLATFORM_FOLDER = "platform_folder"
         const val KEY_REFERER = "referer"
         const val KEY_EXISTING_FILE_URI = "existing_file_uri"
+        const val KEY_TASK_ID = "task_id"
+        const val KEY_FORMAT_ID = "format_id"
         const val KEY_PERCENT = "percent"
         const val KEY_FILE_URI = "file_uri"
         const val KEY_DOWNLOADED_BYTES = "downloaded_bytes"

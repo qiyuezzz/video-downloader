@@ -12,6 +12,7 @@ import com.example.videodownload.data.SettingsDataStore
 import com.example.videodownload.util.AppUpdateChecker
 import com.example.videodownload.util.NetworkClients
 import com.example.videodownload.util.NetworkConstants
+import com.example.videodownload.util.detailedMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -126,7 +127,7 @@ class AppUpdateViewModel(application: Application) : AndroidViewModel(applicatio
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "应用更新检查失败", e)
-                _appUpdateState.value = AppUpdateState.Error(detailedMessage(e))
+                _appUpdateState.value = AppUpdateState.Error(e.detailedMessage())
             }
         }
     }
@@ -143,7 +144,6 @@ class AppUpdateViewModel(application: Application) : AndroidViewModel(applicatio
             )
             return
         }
-        if (_appUpdateState.value is AppUpdateState.Downloading) return
 
         _appUpdateState.value = AppUpdateState.Downloading(0)
         viewModelScope.launch {
@@ -156,7 +156,7 @@ class AppUpdateViewModel(application: Application) : AndroidViewModel(applicatio
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "下载更新 APK 失败", e)
-                _appUpdateState.value = AppUpdateState.Error(detailedMessage(e))
+                _appUpdateState.value = AppUpdateState.Error(e.detailedMessage())
             }
         }
     }
@@ -238,14 +238,6 @@ class AppUpdateViewModel(application: Application) : AndroidViewModel(applicatio
                 apkFile,
             ).toString()
         }
-
-    private fun detailedMessage(error: Throwable): String {
-        val messages = generateSequence(error) { it.cause }
-            .mapNotNull { it.message?.takeIf(String::isNotBlank) }
-            .distinct()
-            .toList()
-        return messages.joinToString("：").ifBlank { error.javaClass.simpleName }
-    }
 
     private companion object {
         const val TAG = "AppUpdateViewModel"

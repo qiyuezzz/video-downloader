@@ -472,7 +472,7 @@ private fun NovaHistoryGridCard(
                     )
                     Spacer(modifier = Modifier.height(5.dp))
                     Text(
-                        text = formatDate(item.timestamp),
+                        text = remember(item.timestamp) { formatDate(item.timestamp) },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -598,7 +598,7 @@ fun NovaHistoryCard(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = formatDate(item.timestamp),
+                    text = remember(item.timestamp) { formatDate(item.timestamp) },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                 )

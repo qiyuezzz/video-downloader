@@ -3,6 +3,7 @@ package com.example.videodownload.ui.home
 import android.app.Application
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.net.toUri
@@ -23,18 +24,19 @@ import com.example.videodownload.data.model.VideoFormat
 import com.example.videodownload.data.model.VideoInfo
 import com.example.videodownload.downloader.VideoDownloadWorker
 import com.example.videodownload.downloader.DownloadProgress
+import com.example.videodownload.downloader.YtDlpDownloader
 import com.example.videodownload.parser.BilibiliNativeParser
 import com.example.videodownload.parser.InstagramAnonymousParser
 import com.example.videodownload.parser.ParseCoordinator
 import com.example.videodownload.parser.TwitterApiParser
 import com.example.videodownload.parser.YtDlpParser
 import com.example.videodownload.util.NetworkMonitor
+import com.example.videodownload.util.StorageSpace
 import com.example.videodownload.util.UrlNormalizer
 import com.example.videodownload.util.VideoPlatform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -47,6 +49,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val workManager = WorkManager.getInstance(application)
     private val workObservers = mutableMapOf<String, Job>()
+    /** 每任务最近一次进度采样（elapsedRealtime 毫秒 → 已下载字节），用于估算速度；不持久化。 */
+    private val progressSamples = mutableMapOf<String, Pair<Long, Long>>()
     private val settingsDataStore = SettingsDataStore(application)
     private val parseCoordinator = ParseCoordinator(
         specializedParsers = listOf(
@@ -86,6 +90,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope,
         SharingStarted.Eagerly,
         true,
+    )
+
+    /** 设置页的默认画质偏好，用于解析后自动预选格式。 */
+    val preferredQuality: StateFlow<String> = settingsDataStore.preferredQuality.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        SettingsDataStore.QUALITY_BEST,
     )
 
     private val _clipboardUrl = MutableStateFlow<String?>(null)
@@ -133,6 +144,33 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         settingsDataStore.saveActiveDownloads(
             DownloadRecordCodec.encodeActiveTasks(_downloadTasks.value)
         )
+    }
+
+    /** 按 id 更新单个任务；任务不存在时不做任何事。 */
+    private fun updateTask(taskId: String, transform: (DownloadTask) -> DownloadTask) {
+        _downloadTasks.update { current ->
+            current.map { if (it.id == taskId) transform(it) else it }
+        }
+    }
+
+    /** 将任务置为错误态并持久化。 */
+    private suspend fun failTask(taskId: String, message: String) {
+        progressSamples.remove(taskId)
+        updateTask(taskId) { it.copy(state = DownloadState.Error(message), speedBytesPerSecond = 0) }
+        saveActiveDownloads()
+    }
+
+    /** 用相邻两次进度采样估算下载速度（字节/秒），指数平滑避免数字跳动。 */
+    private fun updateSpeedSample(taskId: String, downloadedBytes: Long, previousSpeed: Long): Long {
+        val now = SystemClock.elapsedRealtime()
+        val previous = progressSamples[taskId]
+        progressSamples[taskId] = now to downloadedBytes
+        if (previous == null) return previousSpeed
+        val deltaMs = now - previous.first
+        val deltaBytes = downloadedBytes - previous.second
+        if (deltaMs <= 0 || deltaBytes < 0) return previousSpeed
+        val instant = deltaBytes * 1000 / deltaMs
+        return if (previousSpeed > 0) (previousSpeed * 7 + instant * 3) / 10 else instant
     }
 
     // ==================== 历史记录 ====================
@@ -211,13 +249,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
      * 从剪贴板读取链接
      */
     fun readClipboard() {
-        val text = readClipboardText()
-        val extracted = if (text != null) urlNormalizer.extract(text) else null
-        if (extracted != null) {
-            _clipboardUrl.value = extracted
-        } else {
-            _clipboardUrl.value = null
-        }
+        _clipboardUrl.value = readClipboardText()?.let(urlNormalizer::extract)
     }
 
     /**
@@ -314,12 +346,37 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun executeDownload(videoInfo: VideoInfo, formats: List<VideoFormat>) {
+    /** 用户在空间不足确认弹窗中点击"仍要下载"后调用。 */
+    fun confirmDownloadOnStorage(videoInfo: VideoInfo, formats: List<VideoFormat>) {
+        executeDownload(videoInfo, formats, skipStorageCheck = true)
+    }
+
+    private fun executeDownload(
+        videoInfo: VideoInfo,
+        formats: List<VideoFormat>,
+        skipStorageCheck: Boolean = false,
+    ) {
         viewModelScope.launch {
             val saveUri = settingsDataStore.saveLocation.first()
             if (saveUri == null) {
                 _parseState.value = ParseState.Error(getApplication<Application>().getString(R.string.error_choose_directory_first))
                 return@launch
+            }
+
+            // 已知文件大小时预检目标存储的可用空间；无法探测（云端目录等）则不拦截
+            if (!skipStorageCheck) {
+                val requiredBytes = formats.sumOf { it.filesize ?: 0L }
+                if (requiredBytes > 0) {
+                    val availableBytes = withContext(Dispatchers.IO) {
+                        StorageSpace.availableBytes(getApplication(), saveUri.toUri())
+                    }
+                    if (availableBytes != null && availableBytes < requiredBytes + STORAGE_MARGIN_BYTES) {
+                        _uiEvent.emit(
+                            HomeEvent.ShowStorageConfirm(videoInfo, formats, requiredBytes, availableBytes)
+                        )
+                        return@launch
+                    }
+                }
             }
 
             for ((index, format) in formats.withIndex()) {
@@ -336,6 +393,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     webpageUrl = videoInfo.webpageUrl,
                     fileName = fileName,
                     ext = format.ext,
+                    formatId = format.formatId,
                     directoryUri = saveUri,
                     totalBytes = format.filesize ?: 0,
                     startedAtMillis = System.currentTimeMillis(),
@@ -438,10 +496,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 startedAtMillis = task.startedAtMillis.takeIf { it > 0 }
                     ?: System.currentTimeMillis(),
                 finishedAtMillis = 0,
+                speedBytesPerSecond = 0,
             )
-            _downloadTasks.update { current ->
-                current.map { if (it.id == taskId) resumableTask else it }
-            }
+            progressSamples.remove(taskId)
+            updateTask(taskId) { resumableTask }
             enqueueDownload(resumableTask, downloadedBytes)
         }
     }
@@ -457,18 +515,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
             ?.let(workManager::cancelWorkById)
         workObservers.remove(taskId)?.cancel()
+        progressSamples.remove(taskId)
 
-        _downloadTasks.update { current ->
-            current.map {
-                if (it.id == taskId) {
-                    it.copy(
-                        state = DownloadState.Interrupted,
-                        finishedAtMillis = System.currentTimeMillis(),
-                    )
-                } else {
-                    it
-                }
-            }
+        updateTask(taskId) {
+            it.copy(
+                state = DownloadState.Interrupted,
+                finishedAtMillis = System.currentTimeMillis(),
+                speedBytesPerSecond = 0,
+            )
         }
         viewModelScope.launch { saveActiveDownloads() }
     }
@@ -496,6 +550,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             existingFileUri = task.fileUri.takeIf { it.isNotEmpty() && downloadedBytes > 0 },
             downloadedBytes = downloadedBytes,
             totalBytes = task.totalBytes,
+            taskId = task.id,
+            formatId = task.formatId,
         )
         val request = try {
             OneTimeWorkRequestBuilder<VideoDownloadWorker>()
@@ -508,39 +564,17 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 .addTag("video-download-${task.id}")
                 .build()
         } catch (e: IllegalStateException) {
-            _downloadTasks.update { current ->
-                current.map {
-                    if (it.id == task.id) it.copy(
-                        state = DownloadState.Error(
-                            getApplication<Application>().getString(R.string.error_download_input_too_large)
-                        )
-                    )
-                    else it
-                }
-            }
-            saveActiveDownloads()
+            failTask(task.id, getApplication<Application>().getString(R.string.error_download_input_too_large))
             Log.e(TAG, "创建后台下载任务失败", e)
             return
         }
         val workId = request.id.toString()
-        _downloadTasks.update { current ->
-            current.map { if (it.id == task.id) it.copy(workId = workId) else it }
-        }
+        updateTask(task.id) { it.copy(workId = workId) }
         saveActiveDownloads()
         try {
             workManager.enqueue(request)
         } catch (e: IllegalStateException) {
-            _downloadTasks.update { current ->
-                current.map {
-                    if (it.id == task.id) it.copy(
-                        state = DownloadState.Error(
-                            getApplication<Application>().getString(R.string.error_submit_download)
-                        )
-                    )
-                    else it
-                }
-            }
-            saveActiveDownloads()
+            failTask(task.id, getApplication<Application>().getString(R.string.error_submit_download))
             Log.e(TAG, "提交后台下载任务失败", e)
             return
         }
@@ -552,50 +586,25 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val id = runCatching { UUID.fromString(workId) }.getOrNull() ?: return
         workObservers[taskId] = viewModelScope.launch {
             try {
-                var lastSnapshot: String? = null
-                while (true) {
-                    val info = withContext(Dispatchers.IO) {
-                        workManager.getWorkInfoById(id).get()
-                    } ?: break
-                    val snapshot = workSnapshot(info)
-                    if (snapshot != lastSnapshot) {
-                        lastSnapshot = snapshot
-                        applyWorkInfo(taskId, info)
+                workManager.getWorkInfoByIdFlow(id)
+                    .distinctUntilChanged()
+                    // 记录不存在时结束观察；处理完终态后同样结束
+                    .transformWhile { info ->
+                        if (info != null) emit(info)
+                        info != null && !info.state.isFinished
                     }
-                    if (info.state.isFinished) break
-                    delay(WORK_STATUS_POLL_INTERVAL_MS)
-                }
+                    .collect { info -> applyWorkInfo(taskId, info) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "读取后台下载状态失败", e)
-                _downloadTasks.update { current ->
-                    current.map {
-                        if (it.id == taskId) it.copy(
-                            state = DownloadState.Error(
-                                getApplication<Application>().getString(R.string.error_read_download_status)
-                            )
-                        )
-                        else it
-                    }
-                }
-                saveActiveDownloads()
+                failTask(taskId, getApplication<Application>().getString(R.string.error_read_download_status))
             } finally {
                 if (workObservers[taskId] === coroutineContext[Job]) {
                     workObservers.remove(taskId)
                 }
             }
         }
-    }
-
-    private fun workSnapshot(info: WorkInfo): String = buildString {
-        append(info.state.name)
-        append('|').append(info.progress.getInt(VideoDownloadWorker.KEY_PERCENT, -1))
-        append('|').append(info.progress.getString(VideoDownloadWorker.KEY_FILE_URI).orEmpty())
-        append('|').append(info.progress.getLong(VideoDownloadWorker.KEY_DOWNLOADED_BYTES, 0))
-        append('|').append(info.progress.getLong(VideoDownloadWorker.KEY_TOTAL_BYTES, 0))
-        append('|').append(info.outputData.getString(VideoDownloadWorker.KEY_FILE_URI).orEmpty())
-        append('|').append(info.outputData.getString(VideoDownloadWorker.KEY_ERROR).orEmpty())
     }
 
     private suspend fun applyWorkInfo(taskId: String, info: WorkInfo) {
@@ -618,6 +627,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     downloadedBytes = downloadedBytes,
                     totalBytes = totalBytes,
                     finishedAtMillis = 0,
+                    speedBytesPerSecond = updateSpeedSample(taskId, downloadedBytes, task.speedBytesPerSecond),
                 )
             }
             WorkInfo.State.SUCCEEDED -> {
@@ -630,6 +640,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     fileUri = success.fileUri ?: task.fileUri,
                     downloadedBytes = task.totalBytes,
                     finishedAtMillis = System.currentTimeMillis(),
+                    speedBytesPerSecond = 0,
                 )
                 if (task.state !is DownloadState.Success) addToHistory(finished, success)
                 finished
@@ -640,14 +651,27 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         ?: getApplication<Application>().getString(R.string.error_download_failed)
                 ),
                 finishedAtMillis = System.currentTimeMillis(),
+                speedBytesPerSecond = 0,
             )
             WorkInfo.State.CANCELLED -> task.copy(
                 state = DownloadState.Interrupted,
                 finishedAtMillis = System.currentTimeMillis(),
+                speedBytesPerSecond = 0,
             )
         }
-        _downloadTasks.update { current -> current.map { if (it.id == taskId) updated else it } }
-        saveActiveDownloads()
+        if (info.state.isFinished) progressSamples.remove(taskId)
+        updateTask(taskId) { updated }
+        // Progress 之间的小步推进不必每次全量重写 DataStore：恢复下载时以磁盘文件实际大小为准，
+        // 这里只需保证重启后的进度展示大致准确，按 10% 粒度节流；状态或文件位置变化时立即持久化。
+        val previousState = task.state
+        val newState = updated.state
+        val progressTickOnly = previousState is DownloadState.Progress &&
+            newState is DownloadState.Progress &&
+            previousState.percent / 10 == newState.percent / 10 &&
+            task.fileUri == updated.fileUri
+        if (!progressTickOnly) {
+            saveActiveDownloads()
+        }
     }
 
     /**
@@ -660,6 +684,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { UUID.fromString(workId) }.getOrNull()?.let(workManager::cancelWorkById)
         }
         workObservers.remove(taskId)?.cancel()
+        progressSamples.remove(taskId)
 
         if (deleteFile && task.fileUri.isNotEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {
@@ -671,6 +696,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     Log.w(TAG, "删除未完成文件失败", e)
                 }
             }
+        }
+        // 清理 yt-dlp 引擎的任务临时目录（直链任务没有该目录，删除是空操作）
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { YtDlpDownloader.tempDirFor(getApplication(), taskId).deleteRecursively() }
         }
 
         _downloadTasks.update { current -> current.filter { it.id != taskId } }
@@ -687,7 +716,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val TAG = "HomeViewModel"
-        private const val WORK_STATUS_POLL_INTERVAL_MS = 500L
+
+        /** 空间预检的预留余量，避免把存储写满导致系统异常。 */
+        private const val STORAGE_MARGIN_BYTES = 64L * 1024 * 1024
     }
 
 }

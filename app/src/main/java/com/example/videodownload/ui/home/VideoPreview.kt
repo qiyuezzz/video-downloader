@@ -26,8 +26,9 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import com.example.videodownload.util.NetworkClients
 import com.example.videodownload.util.NetworkConstants
-import okhttp3.OkHttpClient
+import com.example.videodownload.util.VideoPlatform
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -51,16 +52,12 @@ fun VideoPreview(
         playbackErrorPrefix,
         previewFailedPrefix,
     ) {
-        val okHttpClient = OkHttpClient.Builder()
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
-
-        val isBilibili = videoUrl.contains("bilivideo.com") || webpageUrl.contains("bilibili.com")
+        val isBilibili = VideoPlatform.isBilibiliVideo(videoUrl, webpageUrl)
 
         val userAgent = if (isBilibili) NetworkConstants.USER_AGENT_DESKTOP else NetworkConstants.USER_AGENT
 
-        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+        // 复用全局 OkHttp 客户端（默认跟随重定向），避免每次预览新建连接池
+        val dataSourceFactory = OkHttpDataSource.Factory(NetworkClients.standard)
             .setUserAgent(userAgent)
 
         val headers = mutableMapOf<String, String>()

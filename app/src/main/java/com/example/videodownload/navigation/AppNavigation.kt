@@ -49,7 +49,10 @@ sealed class Screen(
 private data class PlayerRequest(val uri: String, val title: String)
 
 @Composable
-fun AppNavigation() {
+fun AppNavigation(
+    sharedText: String? = null,
+    onSharedTextConsumed: () -> Unit = {},
+) {
     val homeViewModel: HomeViewModel = viewModel()
     val appUpdateViewModel: AppUpdateViewModel = viewModel()
     val bottomNavItems = listOf(Screen.Home, Screen.Downloads, Screen.Settings)
@@ -57,6 +60,17 @@ fun AppNavigation() {
     var playerRequest by remember { mutableStateOf<PlayerRequest?>(null) }
     var showDownloadTasks by rememberSaveable { mutableStateOf(false) }
     val stateHolder = rememberSaveableStateHolder()
+
+    // 处理从其他应用分享进来的链接文本：切回首页并直接开始解析
+    LaunchedEffect(sharedText) {
+        if (!sharedText.isNullOrBlank()) {
+            playerRequest = null
+            showDownloadTasks = false
+            selectedRoute = Screen.Home.route
+            homeViewModel.parseUrl(sharedText)
+            onSharedTextConsumed()
+        }
+    }
 
     playerRequest?.let { request ->
         BackHandler { playerRequest = null }

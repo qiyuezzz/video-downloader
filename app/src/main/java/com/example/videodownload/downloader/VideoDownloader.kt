@@ -2,20 +2,19 @@ package com.example.videodownload.downloader
 
 import android.content.Context
 import android.net.Uri
-import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
 import com.example.videodownload.data.model.DownloadState
 import com.example.videodownload.R
+import com.example.videodownload.util.NetworkClients
 import com.example.videodownload.util.NetworkConstants
+import com.example.videodownload.util.VideoPlatform
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /**
  * 视频下载器
@@ -23,16 +22,6 @@ import java.util.concurrent.TimeUnit
  * 支持 HTTP Range 断点续传
  */
 class VideoDownloader(private val context: Context) {
-
-    companion object {
-        private val sharedClient = OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .build()
-
-        private val ILLEGAL_CHAR_REGEX = Regex("[/\\\\:*?\"<>|]")
-        private const val MAX_FILE_NAME_LENGTH = 120
-    }
 
     /**
      * 下载视频到指定目录，返回状态流
@@ -55,20 +44,9 @@ class VideoDownloader(private val context: Context) {
             if (!videoUrl.startsWith("https://", ignoreCase = true)) {
                 throw IOException(context.getString(R.string.error_https_only))
             }
-            val rootDir = DocumentFile.fromTreeUri(context, directoryUri)
-                ?: throw IOException(context.getString(R.string.error_save_directory_access))
-            val dir = platformFolder?.let { folderName ->
-                rootDir.findFile(folderName)?.takeIf { it.isDirectory }
-                    ?: rootDir.createDirectory(folderName)
-                    ?: throw IOException(context.getString(R.string.error_create_platform_directory, folderName))
-            } ?: rootDir
-
-            val safeName = fileName.replace(ILLEGAL_CHAR_REGEX, "_")
-                .trim()
-                .trimEnd('.')
-                .take(MAX_FILE_NAME_LENGTH)
-                .ifEmpty { "video" }
-            val safeExt = ext.lowercase().filter(Char::isLetterOrDigit).ifEmpty { "mp4" }
+            val dir = SafDownloadTarget.resolveDirectory(context, directoryUri, platformFolder)
+            val safeName = SafDownloadTarget.sanitizeBaseName(fileName)
+            val safeExt = SafDownloadTarget.sanitizeExt(ext)
 
             // 判断是续传还是新下载
             val file: DocumentFile
@@ -81,9 +59,7 @@ class VideoDownloader(private val context: Context) {
                 initialBytes = alreadyDownloadedBytes
             } else {
                 // 新下载模式：创建新文件
-                val mimeType = getMimeType(safeExt)
-                file = dir.createFile(mimeType, "$safeName.$safeExt")
-                    ?: throw IOException(context.getString(R.string.error_create_file))
+                file = createTargetFile(dir, safeName, safeExt)
                 initialBytes = 0L
             }
 
@@ -99,25 +75,11 @@ class VideoDownloader(private val context: Context) {
             }
             emit(DownloadState.Progress(initialPercent, fileUriStr, initialBytes, expectedTotalBytes))
 
-            val isBilibili = videoUrl.contains("bilivideo.com") || referer?.contains("bilibili.com") == true
-            val userAgent = if (isBilibili) NetworkConstants.USER_AGENT_DESKTOP else NetworkConstants.USER_AGENT
+            val isBilibili = VideoPlatform.isBilibiliVideo(videoUrl, referer)
 
-            val requestBuilder = Request.Builder()
-                .url(videoUrl)
-                .header("User-Agent", userAgent)
-                .apply {
-                    if (referer != null) {
-                        val safeReferer = if (isBilibili) NetworkConstants.BILIBILI_BASE_URL else referer
-                        header("Referer", safeReferer)
-                    }
-                }
-
-            // 断点续传：添加 Range 头
-            if (initialBytes > 0) {
-                requestBuilder.header("Range", "bytes=$initialBytes-")
-            }
-
-            val response = sharedClient.newCall(requestBuilder.build()).execute()
+            val response = NetworkClients.standard
+                .newCall(buildRequest(videoUrl, referer, isBilibili, rangeStart = initialBytes))
+                .execute()
 
             if (response.code == 206 && initialBytes > 0) {
                 val contentRange = response.header("Content-Range")
@@ -132,25 +94,13 @@ class VideoDownloader(private val context: Context) {
                 if (initialBytes > 0) {
                     // 先验证全量请求可用，避免链接失效时误删已有断点文件。
                     response.close()
-                    val mimeType = getMimeType(safeExt)
-                    val newFile = dir.createFile(mimeType, "$safeName.$safeExt")
-                        ?: throw IOException(context.getString(R.string.error_create_file))
-
+                    val newFile = createTargetFile(dir, safeName, safeExt)
                     val newFileUriStr = newFile.uri.toString()
 
                     // 重新发起不带 Range 的请求
-                    val freshRequest = Request.Builder()
-                        .url(videoUrl)
-                        .header("User-Agent", userAgent)
-                        .apply {
-                            if (referer != null) {
-                                val safeReferer = if (isBilibili) NetworkConstants.BILIBILI_BASE_URL else referer
-                                header("Referer", safeReferer)
-                            }
-                        }
-                        .build()
-
-                    val freshResponse = sharedClient.newCall(freshRequest).execute()
+                    val freshResponse = NetworkClients.standard
+                        .newCall(buildRequest(videoUrl, referer, isBilibili))
+                        .execute()
                     if (!freshResponse.isSuccessful) {
                         newFile.delete()
                         freshResponse.close()
@@ -272,13 +222,30 @@ class VideoDownloader(private val context: Context) {
         }
     }
 
-    private fun getMimeType(ext: String): String {
-        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.lowercase())
-            ?: when (ext.lowercase()) {
-                "mkv" -> "video/x-matroska"
-                else -> "video/*"
+    /** 统一下载请求头：B 站资源使用桌面 UA 与主站 Referer，其余站点透传原始 Referer。 */
+    private fun buildRequest(
+        videoUrl: String,
+        referer: String?,
+        isBilibili: Boolean,
+        rangeStart: Long = 0L,
+    ): Request = Request.Builder()
+        .url(videoUrl)
+        .header(
+            "User-Agent",
+            if (isBilibili) NetworkConstants.USER_AGENT_DESKTOP else NetworkConstants.USER_AGENT,
+        )
+        .apply {
+            if (referer != null) {
+                header("Referer", if (isBilibili) NetworkConstants.BILIBILI_BASE_URL else referer)
             }
-    }
+            if (rangeStart > 0) {
+                header("Range", "bytes=$rangeStart-")
+            }
+        }
+        .build()
+
+    private fun createTargetFile(dir: DocumentFile, safeName: String, safeExt: String): DocumentFile =
+        SafDownloadTarget.createFile(context, dir, safeName, safeExt)
 
     private fun validateContentType(response: okhttp3.Response) {
         val contentType = response.body?.contentType()?.toString()?.lowercase().orEmpty()

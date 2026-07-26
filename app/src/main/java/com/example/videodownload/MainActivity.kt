@@ -1,6 +1,7 @@
 package com.example.videodownload
 
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -38,6 +39,9 @@ class MainActivity : ComponentActivity() {
     // isSystemInDarkTheme() 无法在后台切换后可靠刷新，改用可观测状态主动驱动 Compose 重组。
     private var systemDarkTheme by mutableStateOf(false)
 
+    // 待处理的分享文本（ACTION_SEND）。消费后从 Activity intent 中移除，避免旋转/重建时重复解析。
+    private var pendingSharedText by mutableStateOf<String?>(null)
+
     override fun attachBaseContext(newBase: Context) {
         val localizedContext = AppLanguage.wrapContext(newBase)
         attachedThemeMode = localizedContext.cachedThemeMode()
@@ -58,6 +62,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val hasSelectedLanguage = AppLanguage.selectedLanguage(this) != null
+        pendingSharedText = sharedTextFrom(intent)
+        addOnNewIntentListener { newIntent ->
+            setIntent(newIntent)
+            sharedTextFrom(newIntent)?.let { pendingSharedText = it }
+        }
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -100,7 +109,13 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                 } else {
-                    AppNavigation()
+                    AppNavigation(
+                        sharedText = pendingSharedText,
+                        onSharedTextConsumed = {
+                            pendingSharedText = null
+                            intent?.removeExtra(Intent.EXTRA_TEXT)
+                        },
+                    )
                 }
             }
         }
@@ -119,6 +134,12 @@ class MainActivity : ComponentActivity() {
         // 从系统设置返回 App 时补一次同步；此时 Activity 的 configuration 已是最新。
         systemDarkTheme = resources.configuration.usesNightMode()
     }
+
+    /** 从 ACTION_SEND intent 中提取分享的文本；不是文本分享时返回 null。 */
+    private fun sharedTextFrom(intent: Intent?): String? =
+        intent?.takeIf { it.action == Intent.ACTION_SEND && it.type?.startsWith("text/") == true }
+            ?.getStringExtra(Intent.EXTRA_TEXT)
+            ?.takeIf(String::isNotBlank)
 
     private fun updateWindowAppearance(isDarkTheme: Boolean) {
         val windowBackground = if (isDarkTheme) {

@@ -10,6 +10,8 @@ data class DownloadTask(
     val webpageUrl: String,
     val fileName: String = "",
     val ext: String = "mp4",
+    /** 解析得到的格式 id；ext 为 m3u8 时由 yt-dlp 引擎按它下载。 */
+    val formatId: String = "",
     val directoryUri: String = "",
     val fileUri: String = "",
     val downloadedBytes: Long = 0,
@@ -19,6 +21,8 @@ data class DownloadTask(
     val finishedAtMillis: Long = 0,
     /** 视频时长，毫秒；解析器无法获取时为 null。 */
     val durationMillis: Long? = null,
+    /** 实时下载速度（字节/秒），仅下载中有效；不持久化，重启后从 0 重新估算。 */
+    val speedBytesPerSecond: Long = 0,
 )
 
 /** 已完成下载的历史记录。 */
