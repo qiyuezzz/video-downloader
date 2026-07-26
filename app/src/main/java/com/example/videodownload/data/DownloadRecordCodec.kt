@@ -69,6 +69,7 @@ object DownloadRecordCodec {
                 put("timestamp", item.timestamp)
                 put("platform", item.platform)
                 put("durationMillis", item.durationMillis ?: JSONObject.NULL)
+                put("fileSizeBytes", item.fileSizeBytes)
             })
         }
         return array.toString()
@@ -86,6 +87,7 @@ object DownloadRecordCodec {
             timestamp = obj.getLong("timestamp"),
             platform = obj.optString("platform", ""),
             durationMillis = obj.optLong("durationMillis", 0).takeIf { it > 0 },
+            fileSizeBytes = obj.optLong("fileSizeBytes", 0),
         )
     }
 

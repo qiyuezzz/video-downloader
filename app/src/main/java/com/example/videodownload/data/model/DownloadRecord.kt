@@ -23,6 +23,8 @@ data class DownloadTask(
     val durationMillis: Long? = null,
     /** 实时下载速度（字节/秒），仅下载中有效；不持久化，重启后从 0 重新估算。 */
     val speedBytesPerSecond: Long = 0,
+    /** WorkManager 已重试次数；大于 0 时界面提示自动重试中。不持久化。 */
+    val retryAttempt: Int = 0,
 )
 
 /** 已完成下载的历史记录。 */
@@ -39,4 +41,6 @@ data class DownloadHistoryItem(
     val platform: String = "",
     /** 视频时长，毫秒；扫描恢复的视频由 MediaMetadataRetriever 读取，无法读取时为 null。 */
     val durationMillis: Long? = null,
+    /** 文件字节数；用于按大小排序与展示，未知时为 0。 */
+    val fileSizeBytes: Long = 0,
 )

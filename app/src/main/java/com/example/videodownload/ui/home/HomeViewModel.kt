@@ -4,24 +4,29 @@ import android.app.Application
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
 import com.example.videodownload.data.DownloadRecordCodec
 import com.example.videodownload.R
+import com.example.videodownload.data.PlaybackPositionCodec
 import com.example.videodownload.data.SettingsDataStore
 import com.example.videodownload.data.model.DownloadHistoryItem
 import com.example.videodownload.data.model.DownloadState
 import com.example.videodownload.data.model.DownloadTask
 import com.example.videodownload.data.model.VideoFormat
 import com.example.videodownload.data.model.VideoInfo
+import com.example.videodownload.downloader.SafDownloadTarget
 import com.example.videodownload.downloader.VideoDownloadWorker
 import com.example.videodownload.downloader.DownloadProgress
 import com.example.videodownload.downloader.YtDlpDownloader
@@ -98,6 +103,17 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         SharingStarted.Eagerly,
         SettingsDataStore.QUALITY_BEST,
     )
+
+    /** 本地视频排序方式。 */
+    val historySort: StateFlow<Int> = settingsDataStore.historySort.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        SettingsDataStore.HISTORY_SORT_TIME,
+    )
+
+    private val _historyQuery = MutableStateFlow("")
+    /** 本地视频搜索关键词，按标题与文件名匹配。 */
+    val historyQuery: StateFlow<String> = _historyQuery
 
     private val _clipboardUrl = MutableStateFlow<String?>(null)
     val clipboardUrl: StateFlow<String?> = _clipboardUrl
@@ -193,6 +209,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             timestamp = System.currentTimeMillis(),
             platform = VideoPlatform.folderName(task.webpageUrl),
             durationMillis = task.durationMillis,
+            fileSizeBytes = task.totalBytes.takeIf { it > 0 } ?: task.downloadedBytes,
         )
         _history.update { current -> listOf(newItem) + current }
         viewModelScope.launch { saveHistory() }
@@ -527,6 +544,30 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { saveActiveDownloads() }
     }
 
+    // ==================== 播放进度 ====================
+
+    /** 读取该视频上次播放到的位置（毫秒）；无记录返回 0。 */
+    suspend fun playbackPosition(fileUri: String): Long {
+        val json = settingsDataStore.playbackPositions.first() ?: return 0
+        return PlaybackPositionCodec.decode(json)[fileUri]?.positionMs ?: 0
+    }
+
+    /** 记录播放进度；[positionMs] 非正表示看完或回到开头，会清除该条记录。 */
+    fun savePlaybackPosition(fileUri: String, positionMs: Long) {
+        if (fileUri.isEmpty()) return
+        viewModelScope.launch {
+            val json = settingsDataStore.playbackPositions.first()
+            val entries = json?.let(PlaybackPositionCodec::decode).orEmpty()
+            val updated = PlaybackPositionCodec.put(
+                entries,
+                fileUri,
+                positionMs,
+                System.currentTimeMillis(),
+            )
+            settingsDataStore.savePlaybackPositions(PlaybackPositionCodec.encode(updated))
+        }
+    }
+
     fun setHistoryLayout(layout: Int) {
         viewModelScope.launch {
             settingsDataStore.setHistoryLayout(layout)
@@ -536,6 +577,61 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun setHistoryShowTitle(show: Boolean) {
         viewModelScope.launch {
             settingsDataStore.setHistoryShowTitle(show)
+        }
+    }
+
+    fun setHistorySort(sort: Int) {
+        viewModelScope.launch {
+            settingsDataStore.setHistorySort(sort)
+        }
+    }
+
+    fun setHistoryQuery(query: String) {
+        _historyQuery.value = query
+    }
+
+    /**
+     * 重命名本地视频文件，成功后同步更新历史记录。
+     * 新名称沿用原扩展名；重命名失败（如目录不可写）时返回 false。
+     */
+    fun renameHistoryItem(itemId: String, newBaseName: String, onResult: (Boolean) -> Unit) {
+        val item = _history.value.find { it.id == itemId } ?: return onResult(false)
+        val trimmed = newBaseName.trim()
+        if (trimmed.isEmpty()) return onResult(false)
+
+        viewModelScope.launch {
+            val renamedUri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val extension = item.fileName.substringAfterLast('.', "")
+                    val safeBase = SafDownloadTarget.sanitizeBaseName(trimmed)
+                    val fullName = if (extension.isEmpty()) safeBase else "$safeBase.$extension"
+                    DocumentsContract.renameDocument(
+                        getApplication<Application>().contentResolver,
+                        item.fileUri.toUri(),
+                        fullName,
+                    )?.let { it to fullName }
+                }.getOrNull()
+            }
+            if (renamedUri == null) {
+                onResult(false)
+                return@launch
+            }
+            val (newUri, newName) = renamedUri
+            _history.update { current ->
+                current.map {
+                    if (it.id == itemId) {
+                        it.copy(
+                            fileName = newName,
+                            fileUri = newUri.toString(),
+                            title = newName.substringBeforeLast('.').ifBlank { newName },
+                        )
+                    } else {
+                        it
+                    }
+                }
+            }
+            saveHistory()
+            onResult(true)
         }
     }
 
@@ -562,6 +658,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 .setInputData(input.toData())
                 .addTag("video-download-${task.id}")
+                // 临时故障由 Worker 返回 retry，这里定义退避节奏（10s、20s、40s）
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
                 .build()
         } catch (e: IllegalStateException) {
             failTask(task.id, getApplication<Application>().getString(R.string.error_download_input_too_large))
@@ -610,7 +708,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun applyWorkInfo(taskId: String, info: WorkInfo) {
         val task = _downloadTasks.value.firstOrNull { it.id == taskId } ?: return
         val updated = when (info.state) {
-            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> task.copy(state = DownloadState.Idle)
+            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> task.copy(
+                state = DownloadState.Idle,
+                // runAttemptCount > 0 表示前一次因临时故障失败，正在退避等待重试
+                retryAttempt = info.runAttemptCount,
+            )
             WorkInfo.State.RUNNING -> {
                 val fileUri = info.progress.getString(VideoDownloadWorker.KEY_FILE_URI)
                     .orEmpty().ifEmpty { task.fileUri }
@@ -628,6 +730,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     totalBytes = totalBytes,
                     finishedAtMillis = 0,
                     speedBytesPerSecond = updateSpeedSample(taskId, downloadedBytes, task.speedBytesPerSecond),
+                    retryAttempt = info.runAttemptCount,
                 )
             }
             WorkInfo.State.SUCCEEDED -> {

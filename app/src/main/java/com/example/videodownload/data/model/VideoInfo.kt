@@ -12,7 +12,12 @@ sealed class DownloadState {
         val totalBytes: Long = 0,
     ) : DownloadState()
     data class Success(val fileName: String, val fileUri: String? = null) : DownloadState()
-    data class Error(val message: String) : DownloadState()
+
+    /**
+     * 下载失败。[retryable] 表示是否属于网络抖动等临时故障，
+     * 由 Worker 决定是否交给 WorkManager 自动重试。
+     */
+    data class Error(val message: String, val retryable: Boolean = false) : DownloadState()
     data object Interrupted : DownloadState()
 }
 

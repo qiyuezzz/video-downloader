@@ -60,6 +60,7 @@ import coil.compose.AsyncImage
 import com.example.videodownload.data.model.DownloadState
 import com.example.videodownload.R
 import com.example.videodownload.data.model.DownloadTask
+import com.example.videodownload.downloader.VideoDownloadWorker
 import com.example.videodownload.util.ByteFormatter
 import com.example.videodownload.util.DurationFormatter
 import kotlinx.coroutines.delay
@@ -314,7 +315,7 @@ private fun DownloadDetailsCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(modifier = Modifier.height(5.dp))
-                    val statusText = downloadStatusText(state, percent)
+                    val statusText = downloadStatusText(state, percent, task.retryAttempt)
                     val speedText = if (state is DownloadState.Progress && task.speedBytesPerSecond > 0) {
                         buildString {
                             append(stringResource(R.string.tasks_speed, ByteFormatter.format(task.speedBytesPerSecond)))
@@ -417,8 +418,12 @@ private fun DownloadDetailsCard(
 }
 
 @Composable
-private fun downloadStatusText(state: DownloadState, percent: Int): String = when (state) {
-    DownloadState.Idle -> stringResource(R.string.tasks_waiting)
+private fun downloadStatusText(state: DownloadState, percent: Int, retryAttempt: Int): String = when (state) {
+    DownloadState.Idle -> if (retryAttempt > 0) {
+        stringResource(R.string.tasks_retrying, retryAttempt, VideoDownloadWorker.MAX_RETRY_ATTEMPTS)
+    } else {
+        stringResource(R.string.tasks_waiting)
+    }
     is DownloadState.Progress -> if (percent >= 0) {
         stringResource(R.string.tasks_downloading_percent, percent)
     } else {

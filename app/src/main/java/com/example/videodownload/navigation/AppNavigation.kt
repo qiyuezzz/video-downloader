@@ -73,11 +73,11 @@ fun AppNavigation(
     }
 
     playerRequest?.let { request ->
-        BackHandler { playerRequest = null }
         VideoPlayerScreen(
             uriString = request.uri,
             title = request.title,
             onNavigateBack = { playerRequest = null },
+            viewModel = homeViewModel,
         )
         return
     }

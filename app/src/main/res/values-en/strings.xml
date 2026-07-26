@@ -49,11 +49,16 @@
     <string name="tasks_duration">Elapsed  %1$s</string>
     <string name="tasks_video_duration">Duration  %1$s</string>
     <string name="tasks_waiting">Waiting</string>
+    <string name="tasks_retrying">Network issue, retrying %1$d/%2$d</string>
     <string name="tasks_downloading_percent">Downloading  %1$d%%</string>
     <string name="tasks_downloading">Downloading</string>
     <string name="tasks_complete">Complete</string>
     <string name="tasks_failed">Failed</string>
     <string name="tasks_paused">Paused</string>
+
+    <string name="player_speed">Playback speed</string>
+    <string name="player_landscape">Switch to landscape</string>
+    <string name="player_portrait">Switch to portrait</string>
 
     <string name="history_all">All</string>
     <string name="history_other">Other</string>
@@ -73,6 +78,17 @@
     <string name="history_no_content">No downloaded videos yet</string>
     <string name="history_no_content_description">Choose a folder in Settings or return Home to download a video.</string>
     <string name="history_delete_file_option">Also delete local video files</string>
+    <string name="history_search">Search</string>
+    <string name="history_search_hint">Search title or file name</string>
+    <string name="history_search_empty">No matching videos</string>
+    <string name="history_sort">Sort by</string>
+    <string name="history_sort_time">By download time</string>
+    <string name="history_sort_size">By file size</string>
+    <string name="history_sort_duration">By duration</string>
+    <string name="history_sort_name">By name</string>
+    <string name="history_share">Share video</string>
+    <string name="history_rename">Rename</string>
+    <string name="history_rename_failed">Rename failed; this folder may not support it</string>
     <string name="history_file_missing">The video file is missing or has been deleted</string>
     <string name="history_operation_failed">Operation failed: %1$s</string>
     <string name="history_choose_player">Choose a video player</string>

@@ -75,7 +75,14 @@ class VideoDownloadWorker(
                         )
                     )
                 }
-                is DownloadState.Error -> terminalResult = Result.failure(errorData(state.message))
+                is DownloadState.Error -> {
+                    // 网络抖动等临时故障交给 WorkManager 退避重试；重试次数用尽后才判定失败
+                    terminalResult = if (state.retryable && runAttemptCount < MAX_RETRY_ATTEMPTS) {
+                        Result.retry()
+                    } else {
+                        Result.failure(errorData(state.message))
+                    }
+                }
                 DownloadState.Idle, DownloadState.Interrupted -> Unit
             }
         }
@@ -196,6 +203,9 @@ class VideoDownloadWorker(
         const val KEY_DOWNLOADED_BYTES = "downloaded_bytes"
         const val KEY_TOTAL_BYTES = "total_bytes"
         const val KEY_ERROR = "error"
+
+        /** 临时故障的最大自动重试次数，超过后交由用户手动继续。 */
+        const val MAX_RETRY_ATTEMPTS = 3
 
         private const val CHANNEL_ID = "video_downloads"
     }

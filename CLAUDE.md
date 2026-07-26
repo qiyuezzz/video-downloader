@@ -46,6 +46,8 @@ Windows 用 `.\gradlew.bat`，macOS/Linux 用 `./gradlew`：
 
 ### UI 与导航
 
+**Configuration 快照陷阱**：`MainActivity.attachBaseContext` 用 `createConfigurationContext` 包装 Context（注入语言与主题），该 Context 的 `Configuration` 是固定快照，**不随系统配置变化刷新**。因此 `LocalConfiguration`、`isSystemInDarkTheme()` 读到的 uiMode/orientation 都可能是过期值——深色模式改用 `MainActivity.systemDarkTheme` 可观测状态驱动，播放器横竖屏改用本地状态（初值取自 `Resources.getSystem()`）。新增依赖屏幕配置的逻辑前务必注意这一点。
+
 单 Activity + Compose。`navigation/AppNavigation.kt` 未使用 NavHost，而是手动状态切换：`selectedRoute` + `rememberSaveableStateHolder` 管理三个底部 Tab（首页/视频/设置），播放器与下载任务页是通过本地 state 叠加的全屏覆盖层。`HomeViewModel` 与 `AppUpdateViewModel` 在 `AppNavigation` 层创建并向下传递；无 DI 框架，依赖在 ViewModel 内手动构造。
 
 ## 关键约束（改动前必读）

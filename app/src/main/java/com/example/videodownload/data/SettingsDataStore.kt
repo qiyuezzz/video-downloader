@@ -29,6 +29,8 @@ class SettingsDataStore(private val context: Context) {
         private val WIFI_ONLY_DOWNLOAD_KEY = booleanPreferencesKey("wifi_only_download")
         private val THEME_MODE_KEY = stringPreferencesKey("theme_mode")
         private val LAST_UPDATE_CHECK_TIME_KEY = longPreferencesKey("last_update_check_time")
+        private val PLAYBACK_POSITIONS_KEY = stringPreferencesKey("playback_positions")
+        private val HISTORY_SORT_KEY = intPreferencesKey("history_sort")
 
         const val QUALITY_BEST = "best"
         const val QUALITY_720P = "720p"
@@ -41,6 +43,12 @@ class SettingsDataStore(private val context: Context) {
         const val THEME_SYSTEM = "system"
         const val THEME_LIGHT = "light"
         const val THEME_DARK = "dark"
+
+        /** 本地视频排序方式。 */
+        const val HISTORY_SORT_TIME = 0
+        const val HISTORY_SORT_SIZE = 1
+        const val HISTORY_SORT_DURATION = 2
+        const val HISTORY_SORT_NAME = 3
     }
 
     /** 保存目录的 URI 字符串 */
@@ -89,6 +97,17 @@ class SettingsDataStore(private val context: Context) {
     /** 上次检查应用版本更新的时间戳（毫秒）。0 表示从未检查。 */
     val lastUpdateCheckTime: Flow<Long> = context.dataStore.data.map { prefs ->
         prefs[LAST_UPDATE_CHECK_TIME_KEY] ?: 0L
+    }
+
+    /** 各视频的播放进度 JSON 字符串（fileUri → 毫秒）。 */
+    val playbackPositions: Flow<String?> = context.dataStore.data.map { prefs ->
+        prefs[PLAYBACK_POSITIONS_KEY]
+    }
+
+    /** 本地视频排序方式。 */
+    val historySort: Flow<Int> = context.dataStore.data.map { prefs ->
+        prefs[HISTORY_SORT_KEY]?.takeIf { it in HISTORY_SORT_TIME..HISTORY_SORT_NAME }
+            ?: HISTORY_SORT_TIME
     }
 
     /** 更新历史记录 */
@@ -152,6 +171,18 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setLastUpdateCheckTime(timestamp: Long) {
         context.dataStore.edit { prefs ->
             prefs[LAST_UPDATE_CHECK_TIME_KEY] = timestamp
+        }
+    }
+
+    suspend fun savePlaybackPositions(json: String) {
+        context.dataStore.edit { prefs ->
+            prefs[PLAYBACK_POSITIONS_KEY] = json
+        }
+    }
+
+    suspend fun setHistorySort(sort: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[HISTORY_SORT_KEY] = sort.coerceIn(HISTORY_SORT_TIME, HISTORY_SORT_NAME)
         }
     }
 }

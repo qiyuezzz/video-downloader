@@ -23,6 +23,11 @@ import java.io.IOException
  */
 class VideoDownloader(private val context: Context) {
 
+    private companion object {
+        /** 匹配由 `error_download_http` 构造的错误文案中的状态码。 */
+        val HTTP_CODE_REGEX = Regex("""HTTP\s+(\d{3})""")
+    }
+
     /**
      * 下载视频到指定目录，返回状态流
      *
@@ -162,9 +167,36 @@ class VideoDownloader(private val context: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            emit(DownloadState.Error(e.message ?: context.getString(R.string.error_download_failed)))
+            emit(
+                DownloadState.Error(
+                    e.message ?: context.getString(R.string.error_download_failed),
+                    retryable = isTransientFailure(e),
+                )
+            )
         }
     }.flowOn(Dispatchers.IO)
+
+    /**
+     * 是否属于可自动重试的临时故障：连接中断、超时、DNS 失败等网络抖动。
+     * 服务端明确拒绝（HTTP 4xx）、内容非视频、写入失败等属于确定性错误，重试无意义。
+     */
+    private fun isTransientFailure(error: Throwable): Boolean {
+        if (error is java.net.SocketTimeoutException ||
+            error is java.net.UnknownHostException ||
+            error is java.net.ConnectException
+        ) {
+            return true
+        }
+        if (error !is IOException) return false
+        val message = error.message.orEmpty()
+        // 由 HTTP 状态码构造的错误：仅 5xx 与 429 值得重试
+        val httpCode = HTTP_CODE_REGEX.find(message)?.groupValues?.get(1)?.toIntOrNull()
+        if (httpCode != null) return httpCode >= 500 || httpCode == 429
+        return message.contains("timeout", ignoreCase = true) ||
+            message.contains("reset", ignoreCase = true) ||
+            message.contains("closed", ignoreCase = true) ||
+            message.contains("unexpected end of stream", ignoreCase = true)
+    }
 
     /**
      * 将响应体写入文件

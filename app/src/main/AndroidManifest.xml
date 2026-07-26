@@ -38,7 +38,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="uiMode"
+            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|keyboardHidden"
             android:launchMode="singleTask"
             android:theme="@style/Theme.VideoDownload">
             <intent-filter>

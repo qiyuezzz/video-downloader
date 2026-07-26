@@ -12,9 +12,10 @@ An Android application for parsing, downloading, and managing videos, built with
 - Select a save folder through Android's Storage Access Framework (SAF), without legacy storage permissions; free space is checked before each download.
 - Run downloads in the background with progress and live speed tracking, individual pause/resume, and pause/resume all controls.
 - Download HLS (m3u8) streams, with segment fetching and merging handled by the yt-dlp engine.
-- Resume partial downloads, restore tasks after restarting the app, and long-press to select and remove tasks.
+- Resume partial downloads, restore tasks after restarting the app, and long-press to select and remove tasks; transient network failures are retried automatically.
 - Create platform-specific folders automatically and scan existing videos in the selected folder.
-- Browse local videos in list, two-column, or three-column layouts and play them inside the app.
+- Browse local videos in list, two-column, or three-column layouts, search by name, sort by time, size, duration, or name, and share or rename them.
+- The built-in player supports playback speed, orientation toggle, resume from last position, and swipe gestures for brightness and volume.
 - Use light mode, dark mode, or follow the system theme.
 - Choose Chinese or English on first launch and switch languages later in Settings.
 - Update the yt-dlp parsing engine from the Settings screen.

@@ -88,9 +88,25 @@ class YtDlpDownloader(private val context: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            send(DownloadState.Error(friendlyMessage(e)))
+            send(DownloadState.Error(friendlyMessage(e), retryable = isTransientFailure(e)))
         }
     }.flowOn(Dispatchers.IO)
+
+    /**
+     * yt-dlp 的网络类报错值得自动重试；片源失效、格式不存在等确定性错误不重试。
+     */
+    private fun isTransientFailure(error: Throwable): Boolean {
+        val message = error.message.orEmpty().lowercase()
+        if (message.contains("http error 4") || message.contains("unavailable") ||
+            message.contains("not found") || message.contains("requested format")
+        ) {
+            return false
+        }
+        return message.contains("timed out") || message.contains("timeout") ||
+            message.contains("connection") || message.contains("temporary failure") ||
+            message.contains("network") || message.contains("unable to download") ||
+            message.contains("http error 5") || message.contains("read error")
+    }
 
     /**
      * 阻塞执行 yt-dlp，并在协程被取消时销毁底层进程解除阻塞。

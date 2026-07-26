@@ -176,6 +176,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             timestamp = lastModified().takeIf { it > 0 } ?: System.currentTimeMillis(),
             platform = platform,
             durationMillis = durationMillis,
+            fileSizeBytes = length(),
         )
     }
 

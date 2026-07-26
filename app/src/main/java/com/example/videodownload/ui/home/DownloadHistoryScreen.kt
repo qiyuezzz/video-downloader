@@ -2,15 +2,22 @@ package com.example.videodownload.ui.home
 
 import com.example.videodownload.data.model.DownloadHistoryItem
 import com.example.videodownload.data.SettingsDataStore
+import com.example.videodownload.util.ByteFormatter
 import com.example.videodownload.util.DurationFormatter
 import com.example.videodownload.util.VideoPlatform
 
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.core.net.toUri
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -20,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -52,6 +60,8 @@ fun DownloadHistoryScreen(
     val history by viewModel.history.collectAsStateWithLifecycle()
     val layoutMode by viewModel.historyLayout.collectAsStateWithLifecycle()
     val showTitle by viewModel.historyShowTitle.collectAsStateWithLifecycle()
+    val sortMode by viewModel.historySort.collectAsStateWithLifecycle()
+    val query by viewModel.historyQuery.collectAsStateWithLifecycle()
     val platformCounts = remember(history) {
         history.groupingBy(::historyPlatform).eachCount()
     }
@@ -64,9 +74,11 @@ fun DownloadHistoryScreen(
     LaunchedEffect(platformFilters) {
         if (platformFilters.none { it.first == selectedPlatform }) selectedPlatform = ALL_PLATFORM
     }
-    val filteredHistory = remember(history, selectedPlatform) {
-        if (selectedPlatform == ALL_PLATFORM) history
-        else history.filter { historyPlatform(it) == selectedPlatform }
+    val filteredHistory = remember(history, selectedPlatform, query, sortMode) {
+        history
+            .filter { selectedPlatform == ALL_PLATFORM || historyPlatform(it) == selectedPlatform }
+            .filter { matchesQuery(it, query) }
+            .sortedWith(historyComparator(sortMode))
     }
     val context = LocalContext.current
 
@@ -75,9 +87,85 @@ fun DownloadHistoryScreen(
 
     var showDeleteDialog by remember { mutableStateOf(false) }
     var deletePhysicalFile by remember { mutableStateOf(false) }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    // 长按卡片弹出的更多操作（分享 / 重命名）
+    var actionTarget by remember { mutableStateOf<DownloadHistoryItem?>(null) }
+    var renameTarget by remember { mutableStateOf<DownloadHistoryItem?>(null) }
 
     fun toggleSelection(id: String) {
         if (id in selectedItems) selectedItems.remove(id) else selectedItems.add(id)
+    }
+
+    actionTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { actionTarget = null },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                    target.title,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            text = {
+                Column {
+                    TextButton(
+                        onClick = {
+                            actionTarget = null
+                            checkFileAndRun(context, target.fileUri) { shareVideo(context, target) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            stringResource(R.string.history_share),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            renameTarget = target
+                            actionTarget = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            stringResource(R.string.history_rename),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { actionTarget = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+
+    renameTarget?.let { target ->
+        // 资源需在 Composable 作用域内取值，回调触发时已脱离该作用域
+        val renameFailedMessage = stringResource(R.string.history_rename_failed)
+        RenameDialog(
+            item = target,
+            onDismiss = { renameTarget = null },
+            onConfirm = { newName ->
+                viewModel.renameHistoryItem(target.id, newName) { success ->
+                    if (!success) {
+                        Toast.makeText(context, renameFailedMessage, Toast.LENGTH_SHORT).show()
+                    }
+                }
+                renameTarget = null
+            },
+        )
     }
 
     if (showDeleteDialog) {
@@ -166,6 +254,57 @@ fun DownloadHistoryScreen(
                                 )
                             }
                         } else {
+                            IconButton(onClick = {
+                                showSearch = !showSearch
+                                if (!showSearch) viewModel.setHistoryQuery("")
+                            }) {
+                                Icon(
+                                    if (showSearch) Icons.Filled.SearchOff else Icons.Filled.Search,
+                                    contentDescription = stringResource(R.string.history_search),
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Box {
+                                IconButton(onClick = { showSortMenu = true }) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Sort,
+                                        contentDescription = stringResource(R.string.history_sort),
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showSortMenu,
+                                    onDismissRequest = { showSortMenu = false },
+                                ) {
+                                    SORT_OPTIONS.forEach { (mode, labelRes) ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    stringResource(labelRes),
+                                                    fontWeight = if (mode == sortMode) {
+                                                        FontWeight.Bold
+                                                    } else {
+                                                        FontWeight.Normal
+                                                    },
+                                                )
+                                            },
+                                            leadingIcon = if (mode == sortMode) {
+                                                {
+                                                    Icon(
+                                                        Icons.Filled.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            } else null,
+                                            onClick = {
+                                                viewModel.setHistorySort(mode)
+                                                showSortMenu = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                             // 列表模式下隐藏标题会让单条视频占满屏宽，体验差，故禁用
                             val titleToggleEnabled = layoutMode != SettingsDataStore.HISTORY_LAYOUT_LIST
                             IconButton(
@@ -278,6 +417,28 @@ fun DownloadHistoryScreen(
                     }
                 } else {
                     Column(modifier = Modifier.fillMaxSize()) {
+                        if (showSearch) {
+                            OutlinedTextField(
+                                value = query,
+                                onValueChange = viewModel::setHistoryQuery,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                                placeholder = { Text(stringResource(R.string.history_search_hint)) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Search, contentDescription = null)
+                                },
+                                trailingIcon = {
+                                    if (query.isNotEmpty()) {
+                                        IconButton(onClick = { viewModel.setHistoryQuery("") }) {
+                                            Icon(Icons.Filled.Close, contentDescription = null)
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                        }
                         LazyRow(
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
@@ -300,7 +461,29 @@ fun DownloadHistoryScreen(
                                 )
                             }
                         }
-                        if (layoutMode != SettingsDataStore.HISTORY_LAYOUT_LIST) {
+                        if (filteredHistory.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(
+                                        Icons.Outlined.SearchOff,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(44.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = stringResource(R.string.history_search_empty),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        } else if (layoutMode != SettingsDataStore.HISTORY_LAYOUT_LIST) {
                             val compact = layoutMode == SettingsDataStore.HISTORY_LAYOUT_COMPACT_GRID
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(if (compact) 3 else 2),
@@ -330,6 +513,7 @@ fun DownloadHistoryScreen(
                                                 }
                                             }
                                         },
+                                        onLongClick = { if (!isEditMode) actionTarget = item },
                                     )
                                 }
                             }
@@ -353,6 +537,7 @@ fun DownloadHistoryScreen(
                                                 }
                                             }
                                         },
+                                        onLongClick = { if (!isEditMode) actionTarget = item },
                                     )
                                 }
                             }
@@ -363,6 +548,57 @@ fun DownloadHistoryScreen(
         }
     }
 
+/** 重命名对话框；输入框预填不含扩展名的当前标题，扩展名由 ViewModel 保留。 */
+@Composable
+private fun RenameDialog(
+    item: DownloadHistoryItem,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember(item.id) {
+        mutableStateOf(item.fileName.substringBeforeLast('.').ifBlank { item.title })
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                stringResource(R.string.history_rename),
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleLarge,
+            )
+        },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(name) },
+                enabled = name.isNotBlank(),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text(stringResource(R.string.common_confirm), fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    stringResource(R.string.common_cancel),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NovaHistoryGridCard(
     item: DownloadHistoryItem,
@@ -371,9 +607,10 @@ private fun NovaHistoryGridCard(
     isSelected: Boolean,
     showTitle: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
 ) {
     Surface(
-        onClick = onClick,
+        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
         shape = RoundedCornerShape(if (compact) 14.dp else 20.dp),
         color = if (isSelected) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
@@ -482,12 +719,14 @@ private fun NovaHistoryGridCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NovaHistoryCard(
     item: DownloadHistoryItem,
     isEditMode: Boolean,
     isSelected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
 ) {
     val cardPadding by animateDpAsState(if (isSelected) 4.dp else 0.dp, label = "Padding")
     val borderColor by animateColorAsState(
@@ -506,7 +745,7 @@ fun NovaHistoryCard(
             .fillMaxWidth()
             .padding(cardPadding)
             .clip(RoundedCornerShape(20.dp))
-            .clickable { onClick() },
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         shape = RoundedCornerShape(22.dp),
         color = containerColor,
         border = BorderStroke(
@@ -598,7 +837,14 @@ fun NovaHistoryCard(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = remember(item.timestamp) { formatDate(item.timestamp) },
+                    text = remember(item.timestamp, item.fileSizeBytes) {
+                        val date = formatDate(item.timestamp)
+                        if (item.fileSizeBytes > 0) {
+                            "$date · ${ByteFormatter.format(item.fileSizeBytes)}"
+                        } else {
+                            date
+                        }
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                 )
@@ -610,6 +856,45 @@ fun NovaHistoryCard(
 private fun formatDate(timestamp: Long): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timestamp))
 
+/** 搜索匹配：标题或文件名包含关键词（忽略大小写）。空关键词匹配全部。 */
+internal fun matchesQuery(item: DownloadHistoryItem, query: String): Boolean {
+    val keyword = query.trim()
+    if (keyword.isEmpty()) return true
+    return item.title.contains(keyword, ignoreCase = true) ||
+        item.fileName.contains(keyword, ignoreCase = true)
+}
+
+/** 排序规则：大小/时长降序（未知值排最后），名称升序，默认按下载时间倒序。 */
+internal fun historyComparator(sortMode: Int): Comparator<DownloadHistoryItem> = when (sortMode) {
+    SettingsDataStore.HISTORY_SORT_SIZE ->
+        compareByDescending { it.fileSizeBytes }
+    SettingsDataStore.HISTORY_SORT_DURATION ->
+        compareByDescending { it.durationMillis ?: 0L }
+    SettingsDataStore.HISTORY_SORT_NAME ->
+        compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+    else -> compareByDescending { it.timestamp }
+}
+
+/** 通过系统分享面板发送本地视频文件。 */
+private fun shareVideo(context: Context, item: DownloadHistoryItem) {
+    runCatching {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "video/*"
+            putExtra(Intent.EXTRA_STREAM, item.fileUri.toUri())
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(
+            Intent.createChooser(intent, context.getString(R.string.history_share))
+        )
+    }.onFailure {
+        Toast.makeText(
+            context,
+            context.getString(R.string.history_operation_failed, it.message.orEmpty()),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+}
+
 private fun historyPlatform(item: DownloadHistoryItem): String =
     item.platform.ifBlank { VideoPlatform.folderName(item.webpageUrl) }
 
@@ -620,6 +905,13 @@ internal fun historyPreviewModel(item: DownloadHistoryItem): String? =
 
 private const val ALL_PLATFORM = "__all__"
 private val PLATFORM_ORDER = listOf("Bilibili", "X", "Instagram", "YouTube", "其他")
+
+private val SORT_OPTIONS = listOf(
+    SettingsDataStore.HISTORY_SORT_TIME to R.string.history_sort_time,
+    SettingsDataStore.HISTORY_SORT_SIZE to R.string.history_sort_size,
+    SettingsDataStore.HISTORY_SORT_DURATION to R.string.history_sort_duration,
+    SettingsDataStore.HISTORY_SORT_NAME to R.string.history_sort_name,
+)
 
 @Composable
 private fun platformDisplayName(platform: String): String = when (platform) {
