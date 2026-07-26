@@ -47,6 +47,9 @@ class YtDlpDownloader(private val context: Context) {
                 addOption("--no-playlist")
                 addOption("--no-mtime")
                 addOption("--continue")
+                // yt-dlp 中断时默认擦除已下载分片，会让 --continue 形同虚设；
+                // 保留分片才能在暂停/重启后真正续传（成功后整个临时目录会被删除）。
+                addOption("--keep-fragments")
                 addOption("--concurrent-fragments", "3")
                 addOption("-o", File(tempDir, "video.%(ext)s").absolutePath)
             }

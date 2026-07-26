@@ -38,7 +38,7 @@ Windows 用 `.\gradlew.bat`，macOS/Linux 用 `./gradlew`：
 
 ### 2. 下载链路（downloader/ + HomeViewModel）
 
-`HomeViewModel` 是全局中枢：持有解析状态、下载任务列表与历史记录，经 WorkManager 入队 `VideoDownloadWorker`，并逐任务观察 `WorkInfo` 进度。`VideoDownloadWorker` 是 `CoroutineWorker`，以 `dataSync` 前台服务运行并展示进度通知，按格式分流两个下载引擎（均返回 `Flow<DownloadState>`）：直链文件走 `VideoDownloader`（OkHttp + SAF 流式写入，支持 HTTP Range 断点续传）；`ext == "m3u8"` 的任务走 `YtDlpDownloader`（yt-dlp 按 formatId 下载到 `noBackupFilesDir/ytdlp-downloads/<taskId>` 私有临时目录，完成后流式复制进 SAF，`--continue` 复用分片实现续传，删除任务时需清理临时目录）。SAF 目录解析/文件名清洗在 `SafDownloadTarget` 中共用。应用重启后 `restoreActiveDownloads()` 从 DataStore 恢复未完成任务为 `Interrupted` 状态。下载状态变更应补充 `app/src/test/` 单元测试。
+`HomeViewModel` 是全局中枢：持有解析状态、下载任务列表与历史记录，经 WorkManager 入队 `VideoDownloadWorker`，并逐任务观察 `WorkInfo` 进度。`VideoDownloadWorker` 是 `CoroutineWorker`，以 `dataSync` 前台服务运行并展示进度通知，按格式分流两个下载引擎（均返回 `Flow<DownloadState>`）：直链文件走 `VideoDownloader`（OkHttp + SAF 流式写入，支持 HTTP Range 断点续传）；`ext == "m3u8"` 的任务走 `YtDlpDownloader`（yt-dlp 按 formatId 下载到 `noBackupFilesDir/ytdlp-downloads/<taskId>` 私有临时目录，完成后流式复制进 SAF，`--continue` + `--keep-fragments` 复用分片实现续传——缺少后者时 yt-dlp 中断即擦除分片，续传会退化为重新下载；删除任务时需清理临时目录）。SAF 目录解析/文件名清洗在 `SafDownloadTarget` 中共用。应用重启后 `restoreActiveDownloads()` 从 DataStore 恢复未完成任务为 `Interrupted` 状态。下载状态变更应补充 `app/src/test/` 单元测试。
 
 ### 3. 持久化（data/）
 
