@@ -137,19 +137,34 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             .orEmpty()
         val existingUris = existing.mapTo(mutableSetOf(), DownloadHistoryItem::fileUri)
         val restored = mutableListOf<DownloadHistoryItem>()
+        // 早期版本的记录没有文件大小，扫描时顺带补齐（仅一次 length() 调用，代价远低于读时长）
+        val backfilledSizes = mutableMapOf<String, Long>()
+
+        fun visit(file: DocumentFile, platform: String) {
+            val uriString = file.uri.toString()
+            if (uriString in existingUris) {
+                if (file.isFile) file.length().takeIf { it > 0 }?.let { backfilledSizes[uriString] = it }
+                return
+            }
+            file.toHistoryItem(platform, existingUris)?.let(restored::add)
+        }
 
         root.listFiles().forEach { child ->
             if (child.isDirectory) {
                 val platform = child.name?.takeIf { it in PLATFORM_FOLDERS } ?: OTHER_PLATFORM
-                child.listFiles().forEach { file ->
-                    file.toHistoryItem(platform, existingUris)?.let(restored::add)
-                }
+                child.listFiles().forEach { file -> visit(file, platform) }
             } else {
-                child.toHistoryItem(OTHER_PLATFORM, existingUris)?.let(restored::add)
+                visit(child, OTHER_PLATFORM)
             }
         }
 
-        val merged = (existing + restored)
+        val merged = (existing.map { item ->
+            if (item.fileSizeBytes > 0) {
+                item
+            } else {
+                backfilledSizes[item.fileUri]?.let { item.copy(fileSizeBytes = it) } ?: item
+            }
+        } + restored)
             .distinctBy(DownloadHistoryItem::fileUri)
             .sortedByDescending(DownloadHistoryItem::timestamp)
         settingsDataStore.saveDownloadHistory(DownloadRecordCodec.encodeHistory(merged))
