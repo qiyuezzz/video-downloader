@@ -111,6 +111,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         SettingsDataStore.HISTORY_SORT_TIME,
     )
 
+    /** 本地视频排序方向，true 为降序。 */
+    val historySortDescending: StateFlow<Boolean> = settingsDataStore.historySortDescending.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        true,
+    )
+
     private val _historyQuery = MutableStateFlow("")
     /** 本地视频搜索关键词，按标题与文件名匹配。 */
     val historyQuery: StateFlow<String> = _historyQuery

@@ -61,6 +61,7 @@ fun DownloadHistoryScreen(
     val layoutMode by viewModel.historyLayout.collectAsStateWithLifecycle()
     val showTitle by viewModel.historyShowTitle.collectAsStateWithLifecycle()
     val sortMode by viewModel.historySort.collectAsStateWithLifecycle()
+    val sortDescending by viewModel.historySortDescending.collectAsStateWithLifecycle()
     val query by viewModel.historyQuery.collectAsStateWithLifecycle()
     val platformCounts = remember(history) {
         history.groupingBy(::historyPlatform).eachCount()
@@ -74,11 +75,11 @@ fun DownloadHistoryScreen(
     LaunchedEffect(platformFilters) {
         if (platformFilters.none { it.first == selectedPlatform }) selectedPlatform = ALL_PLATFORM
     }
-    val filteredHistory = remember(history, selectedPlatform, query, sortMode) {
+    val filteredHistory = remember(history, selectedPlatform, query, sortMode, sortDescending) {
         history
             .filter { selectedPlatform == ALL_PLATFORM || historyPlatform(it) == selectedPlatform }
             .filter { matchesQuery(it, query) }
-            .sortedWith(historyComparator(sortMode))
+            .sortedWith(historyComparator(sortMode, sortDescending))
     }
     val context = LocalContext.current
 
@@ -277,22 +278,43 @@ fun DownloadHistoryScreen(
                                     onDismissRequest = { showSortMenu = false },
                                 ) {
                                     SORT_OPTIONS.forEach { (mode, labelRes) ->
+                                        val active = mode == sortMode
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
                                                     stringResource(labelRes),
-                                                    fontWeight = if (mode == sortMode) {
+                                                    fontWeight = if (active) {
                                                         FontWeight.Bold
                                                     } else {
                                                         FontWeight.Normal
                                                     },
                                                 )
                                             },
-                                            leadingIcon = if (mode == sortMode) {
+                                            leadingIcon = if (active) {
                                                 {
                                                     Icon(
                                                         Icons.Filled.Check,
                                                         contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            } else null,
+                                            // 当前排序项显示方向箭头，再次点击即可翻转升降序
+                                            trailingIcon = if (active) {
+                                                {
+                                                    Icon(
+                                                        if (sortDescending) {
+                                                            Icons.Filled.ArrowDownward
+                                                        } else {
+                                                            Icons.Filled.ArrowUpward
+                                                        },
+                                                        contentDescription = stringResource(
+                                                            if (sortDescending) {
+                                                                R.string.history_sort_descending
+                                                            } else {
+                                                                R.string.history_sort_ascending
+                                                            }
+                                                        ),
                                                         modifier = Modifier.size(18.dp),
                                                     )
                                                 }
@@ -864,15 +886,24 @@ internal fun matchesQuery(item: DownloadHistoryItem, query: String): Boolean {
         item.fileName.contains(keyword, ignoreCase = true)
 }
 
-/** 排序规则：大小/时长降序（未知值排最后），名称升序，默认按下载时间倒序。 */
-internal fun historyComparator(sortMode: Int): Comparator<DownloadHistoryItem> = when (sortMode) {
-    SettingsDataStore.HISTORY_SORT_SIZE ->
-        compareByDescending { it.fileSizeBytes }
-    SettingsDataStore.HISTORY_SORT_DURATION ->
-        compareByDescending { it.durationMillis ?: 0L }
-    SettingsDataStore.HISTORY_SORT_NAME ->
-        compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
-    else -> compareByDescending { it.timestamp }
+/**
+ * 排序规则。[descending] 为 true 时取反：大小/时长/时间从大到小，名称从 Z 到 A。
+ * 未知的大小与时长按 0 参与比较，因此降序时排在末尾。
+ */
+internal fun historyComparator(
+    sortMode: Int,
+    descending: Boolean,
+): Comparator<DownloadHistoryItem> {
+    val ascending: Comparator<DownloadHistoryItem> = when (sortMode) {
+        SettingsDataStore.HISTORY_SORT_SIZE ->
+            compareBy { it.fileSizeBytes }
+        SettingsDataStore.HISTORY_SORT_DURATION ->
+            compareBy { it.durationMillis ?: 0L }
+        SettingsDataStore.HISTORY_SORT_NAME ->
+            compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+        else -> compareBy { it.timestamp }
+    }
+    return if (descending) ascending.reversed() else ascending
 }
 
 /** 通过系统分享面板发送本地视频文件。 */

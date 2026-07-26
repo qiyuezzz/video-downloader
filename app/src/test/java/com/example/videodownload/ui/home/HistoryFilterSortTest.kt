@@ -46,54 +46,90 @@ class HistoryFilterSortTest {
     }
 
     @Test
-    fun `按大小排序为降序`() {
+    fun `按大小排序支持升降序`() {
         val items = listOf(
             item("small", sizeBytes = 100),
             item("large", sizeBytes = 900),
             item("mid", sizeBytes = 500),
         )
 
-        val sorted = items.sortedWith(historyComparator(SettingsDataStore.HISTORY_SORT_SIZE))
-
-        assertEquals(listOf("large", "mid", "small"), sorted.map { it.id })
+        assertEquals(
+            listOf("large", "mid", "small"),
+            items.sortedWith(historyComparator(SettingsDataStore.HISTORY_SORT_SIZE, true))
+                .map { it.id },
+        )
+        assertEquals(
+            listOf("small", "mid", "large"),
+            items.sortedWith(historyComparator(SettingsDataStore.HISTORY_SORT_SIZE, false))
+                .map { it.id },
+        )
     }
 
     @Test
-    fun `按时长排序时未知时长排在最后`() {
+    fun `按时长降序时未知时长排在最后，升序时排在最前`() {
         val items = listOf(
             item("unknown", durationMillis = null),
             item("short", durationMillis = 30_000),
             item("long", durationMillis = 600_000),
         )
 
-        val sorted = items.sortedWith(historyComparator(SettingsDataStore.HISTORY_SORT_DURATION))
-
-        assertEquals(listOf("long", "short", "unknown"), sorted.map { it.id })
+        assertEquals(
+            listOf("long", "short", "unknown"),
+            items.sortedWith(historyComparator(SettingsDataStore.HISTORY_SORT_DURATION, true))
+                .map { it.id },
+        )
+        assertEquals(
+            listOf("unknown", "short", "long"),
+            items.sortedWith(historyComparator(SettingsDataStore.HISTORY_SORT_DURATION, false))
+                .map { it.id },
+        )
     }
 
     @Test
-    fun `按名称排序忽略大小写升序`() {
+    fun `按名称排序忽略大小写且支持升降序`() {
         val items = listOf(
             item("b", title = "banana"),
             item("a", title = "Apple"),
             item("c", title = "cherry"),
         )
 
-        val sorted = items.sortedWith(historyComparator(SettingsDataStore.HISTORY_SORT_NAME))
-
-        assertEquals(listOf("a", "b", "c"), sorted.map { it.id })
+        assertEquals(
+            listOf("a", "b", "c"),
+            items.sortedWith(historyComparator(SettingsDataStore.HISTORY_SORT_NAME, false))
+                .map { it.id },
+        )
+        assertEquals(
+            listOf("c", "b", "a"),
+            items.sortedWith(historyComparator(SettingsDataStore.HISTORY_SORT_NAME, true))
+                .map { it.id },
+        )
     }
 
     @Test
-    fun `默认按下载时间倒序`() {
+    fun `按下载时间支持升降序`() {
         val items = listOf(
             item("old", timestamp = 100),
             item("new", timestamp = 300),
             item("mid", timestamp = 200),
         )
 
-        val sorted = items.sortedWith(historyComparator(SettingsDataStore.HISTORY_SORT_TIME))
+        assertEquals(
+            listOf("new", "mid", "old"),
+            items.sortedWith(historyComparator(SettingsDataStore.HISTORY_SORT_TIME, true))
+                .map { it.id },
+        )
+        assertEquals(
+            listOf("old", "mid", "new"),
+            items.sortedWith(historyComparator(SettingsDataStore.HISTORY_SORT_TIME, false))
+                .map { it.id },
+        )
+    }
 
-        assertEquals(listOf("new", "mid", "old"), sorted.map { it.id })
+    @Test
+    fun `名称排序的自然默认方向为升序，其余为降序`() {
+        assertFalse(SettingsDataStore.defaultDescending(SettingsDataStore.HISTORY_SORT_NAME))
+        assertTrue(SettingsDataStore.defaultDescending(SettingsDataStore.HISTORY_SORT_TIME))
+        assertTrue(SettingsDataStore.defaultDescending(SettingsDataStore.HISTORY_SORT_SIZE))
+        assertTrue(SettingsDataStore.defaultDescending(SettingsDataStore.HISTORY_SORT_DURATION))
     }
 }

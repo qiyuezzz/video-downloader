@@ -31,6 +31,7 @@ class SettingsDataStore(private val context: Context) {
         private val LAST_UPDATE_CHECK_TIME_KEY = longPreferencesKey("last_update_check_time")
         private val PLAYBACK_POSITIONS_KEY = stringPreferencesKey("playback_positions")
         private val HISTORY_SORT_KEY = intPreferencesKey("history_sort")
+        private val HISTORY_SORT_DESC_KEY = booleanPreferencesKey("history_sort_descending")
 
         const val QUALITY_BEST = "best"
         const val QUALITY_720P = "720p"
@@ -49,6 +50,9 @@ class SettingsDataStore(private val context: Context) {
         const val HISTORY_SORT_SIZE = 1
         const val HISTORY_SORT_DURATION = 2
         const val HISTORY_SORT_NAME = 3
+
+        /** 各排序字段的自然默认方向：名称按 A→Z，其余按从新/大/长到旧/小/短。 */
+        fun defaultDescending(sort: Int): Boolean = sort != HISTORY_SORT_NAME
     }
 
     /** 保存目录的 URI 字符串 */
@@ -108,6 +112,13 @@ class SettingsDataStore(private val context: Context) {
     val historySort: Flow<Int> = context.dataStore.data.map { prefs ->
         prefs[HISTORY_SORT_KEY]?.takeIf { it in HISTORY_SORT_TIME..HISTORY_SORT_NAME }
             ?: HISTORY_SORT_TIME
+    }
+
+    /** 本地视频排序是否降序；未设置时取当前排序字段的自然默认。 */
+    val historySortDescending: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[HISTORY_SORT_DESC_KEY] ?: defaultDescending(
+            prefs[HISTORY_SORT_KEY] ?: HISTORY_SORT_TIME
+        )
     }
 
     /** 更新历史记录 */
@@ -180,9 +191,21 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
+    /**
+     * 设置排序方式与方向。选择同一字段时翻转方向，切换到新字段时用该字段的自然默认方向
+     * （时间/大小/时长为降序，名称为升序）。
+     */
     suspend fun setHistorySort(sort: Int) {
+        val target = sort.coerceIn(HISTORY_SORT_TIME, HISTORY_SORT_NAME)
         context.dataStore.edit { prefs ->
-            prefs[HISTORY_SORT_KEY] = sort.coerceIn(HISTORY_SORT_TIME, HISTORY_SORT_NAME)
+            val current = prefs[HISTORY_SORT_KEY] ?: HISTORY_SORT_TIME
+            val currentDescending = prefs[HISTORY_SORT_DESC_KEY] ?: defaultDescending(current)
+            prefs[HISTORY_SORT_KEY] = target
+            prefs[HISTORY_SORT_DESC_KEY] = if (target == current) {
+                !currentDescending
+            } else {
+                defaultDescending(target)
+            }
         }
     }
 }

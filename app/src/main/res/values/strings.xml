@@ -85,6 +85,8 @@
     <string name="history_sort_size">按文件大小</string>
     <string name="history_sort_duration">按视频时长</string>
     <string name="history_sort_name">按名称</string>
+    <string name="history_sort_descending">降序，点击切换为升序</string>
+    <string name="history_sort_ascending">升序，点击切换为降序</string>
     <string name="history_share">分享视频</string>
     <string name="history_rename">重命名</string>
     <string name="history_rename_failed">重命名失败，该目录可能不支持此操作</string>

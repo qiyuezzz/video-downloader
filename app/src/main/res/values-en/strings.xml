@@ -86,6 +86,8 @@
     <string name="history_sort_size">By file size</string>
     <string name="history_sort_duration">By duration</string>
     <string name="history_sort_name">By name</string>
+    <string name="history_sort_descending">Descending, tap to sort ascending</string>
+    <string name="history_sort_ascending">Ascending, tap to sort descending</string>
     <string name="history_share">Share video</string>
     <string name="history_rename">Rename</string>
     <string name="history_rename_failed">Rename failed; this folder may not support it</string>
