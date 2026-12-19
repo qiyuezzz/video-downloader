@@ -1,5 +1,11 @@
 package com.example.videodownload.parser
 
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -31,5 +37,36 @@ class TwitterApiParserTest {
             TwitterApiParser.TweetReference(null, "123"),
             TwitterApiParser.extractTweetReference("https://x.com/i/status/123"),
         )
+    }
+
+    @Test
+    fun `Fx 查不到推文时用 API 请求从 Vx 解析视频`() = runBlocking {
+        val videoUrl = "https://video.example.com/clip.mp4"
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val code = when {
+                request.method == "HEAD" -> 200
+                request.url.host != "api.vxtwitter.com" -> 404
+                request.header("User-Agent") != null -> 403
+                else -> 200
+            }
+            val body = if (code == 200 && request.method == "GET") {
+                """{"media_extended":[{"type":"video","url":"$videoUrl"}]}"""
+            } else {
+                ""
+            }
+            Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(code)
+                .message("测试响应")
+                .header("Content-Type", "application/json")
+                .body(body.toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+
+        val videoInfo = TwitterApiParser(client).parse("https://x.com/example/status/123456")
+
+        assertEquals(videoUrl, videoInfo?.formats?.single()?.url)
     }
 }

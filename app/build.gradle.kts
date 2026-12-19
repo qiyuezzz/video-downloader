@@ -20,8 +20,9 @@ android {
         applicationId = "com.example.videodownload"
         minSdk = 29
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.1.4"
+        versionCode = 7
+        versionName = "1.1.5"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         androidResources {
             localeFilters += listOf("zh", "en")
@@ -30,6 +31,7 @@ android {
             abiFilters.add("arm64-v8a")
         }
     }
+    testBuildType = providers.gradleProperty("androidTestBuildType").getOrElse("debug")
 
     signingConfigs {
         if (listOf(
@@ -65,6 +67,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             ))
+            testProguardFile("proguard-android-test.pro")
+            if (testBuildType == "release") {
+                proguardFile("proguard-android-test.pro")
+            }
             signingConfig = signingConfigs.findByName("release")
         }
     }
@@ -116,5 +122,7 @@ dependencies {
     implementation(libs.coil.video)
     testImplementation(libs.junit)
     testImplementation(libs.json)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

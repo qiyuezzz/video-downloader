@@ -54,9 +54,9 @@ class TwitterApiParser(
     }
 
     private fun fetchJson(url: String): JSONObject? {
+        // JSON 接口使用 OkHttp 默认 UA，避免把 API 请求识别成浏览器页面访问。
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", NetworkConstants.USER_AGENT)
             .header("Accept", "application/json")
             .get()
             .build()
